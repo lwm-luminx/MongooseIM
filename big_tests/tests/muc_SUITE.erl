@@ -71,6 +71,7 @@
 -define(NS_MUC_REQUEST, <<"http://jabber.org/protocol/muc#request">>).
 -define(NS_MUC_ROOMCONFIG, <<"http://jabber.org/protocol/muc#roomconfig">>).
 -define(NS_MUC_STABLE_ID, <<"http://jabber.org/protocol/muc#stable_id">>).
+-define(MESSAGE_RETENTION_VAR, <<"muc#roomconfig_message_retention">>).
 -define(NS_MESSAGE_MODERATE, <<"urn:xmpp:message-moderate:1">>).
 -define(NS_MUC_SELF_PING_OPT, <<"http://jabber.org/protocol/muc#self-ping-optimization">>).
 
@@ -229,6 +230,10 @@ groups() ->
                                  self_ping_is_answered_by_the_room,
                                  self_ping_with_another_nick_is_forwarded,
                                  self_ping_from_non_occupant_is_rejected,
+                                 message_retention_is_in_config_form,
+                                 message_retention_is_set_with_config_form,
+                                 message_retention_hides_expired_history,
+                                 message_retention_is_in_room_info,
                                  muc_user_enter,
                                  enter_non_anonymous_room,
                                  deny_access_to_password_protected_room,
@@ -2500,6 +2505,49 @@ self_ping_from_non_occupant_is_rejected(ConfigIn) ->
 
 stanza_ping(To) ->
     escalus_stanza:to(escalus_stanza:iq_get(<<"urn:xmpp:ping">>, []), To).
+
+message_retention_is_in_config_form(ConfigIn) ->
+    story_with_room(ConfigIn, [], [{alice, 1}], fun(Config, Alice) ->
+        escalus:send(Alice, stanza_configuration_form_request(?config(room, Config))),
+        Form = escalus:wait_for_stanza(Alice),
+        escalus:assert(is_iq_result, Form),
+        ?assertEqual(<<"0">>, form_field_value(?MESSAGE_RETENTION_VAR, Form))
+    end).
+
+message_retention_is_set_with_config_form(ConfigIn) ->
+    story_with_room(ConfigIn, [], [{alice, 1}], fun(Config, Alice) ->
+        Room = ?config(room, Config),
+        Field = #{var => ?MESSAGE_RETENTION_VAR, values => [<<"86400">>], type => <<"text-single">>},
+        escalus:send(Alice, stanza_configuration_form(Room, [Field])),
+        escalus:assert(is_iq_result, escalus:wait_for_stanza(Alice)),
+        escalus:send(Alice, stanza_configuration_form_request(Room)),
+        Form = escalus:wait_for_stanza(Alice),
+        ?assertEqual(<<"86400">>, form_field_value(?MESSAGE_RETENTION_VAR, Form)),
+        %% Negative values are refused
+        escalus:send(Alice, stanza_configuration_form(Room, [Field#{values => [<<"-5">>]}])),
+        escalus:assert(is_error, [<<"modify">>, <<"bad-request">>], escalus:wait_for_stanza(Alice))
+    end).
+
+%% Messages older than the retention are not sent as history to a new occupant
+message_retention_hides_expired_history(ConfigIn) ->
+    UserSpecs = [{alice, 1}, {bob, 1}, {kate, 1}],
+    story_with_room(ConfigIn, [{message_retention, 1}], UserSpecs, fun(Config, _Alice, Bob, Kate) ->
+        Room = ?config(room, Config),
+        populate_room_with_users([Bob], Config),
+        escalus:send(Bob, escalus_stanza:groupchat_to(room_address(Room), <<"Gone soon">>)),
+        escalus:assert(is_groupchat_message, [<<"Gone soon">>], escalus:wait_for_stanza(Bob)),
+        ct:sleep(2000),
+        %% enter_room/3 expects the subject right after the presences, so no history
+        enter_room(Room, Kate, [Bob])
+    end).
+
+message_retention_is_in_room_info(ConfigIn) ->
+    story_with_room(ConfigIn, [{message_retention, 3600}], [{alice, 1}], fun(Config, Alice) ->
+        escalus:send(Alice, escalus_stanza:disco_info(room_address(?config(room, Config)))),
+        Info = escalus:wait_for_stanza(Alice),
+        escalus:assert(is_iq_result, Info),
+        ?assertEqual(<<"3600">>, form_field_value(<<"muc#roominfo_message_retention">>, Info))
+    end).
 
 groupchat_user_enter_twice(ConfigIn) ->
     UserSpecs = [{alice, 1}, {bob, 1}],

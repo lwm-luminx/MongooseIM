@@ -132,6 +132,8 @@ type MUCRoomConfig{
   mayGetMemberList: [String!]!
   "Maximum number of users in the room"
   maxUsers: PosInt,
+  "Seconds after which messages are deleted from the room's archive and history; 0 keeps them"
+  messageRetention: NonNegInt!,
 }
 
 "MUC rooom configuration input"
@@ -176,6 +178,8 @@ input MUCRoomConfigInput{
   mayGetMemberList: [String!],
   "Maximum number of users in the room"
   maxUsers: PosInt,
+  "Seconds after which messages are deleted from the room's archive and history; 0 keeps them"
+  messageRetention: NonNegInt,
 }
 
 "MUC rooms payload"

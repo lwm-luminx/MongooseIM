@@ -176,6 +176,7 @@
        }.
 -export_type([moderate_message_params/0]).
 
+-define(MESSAGE_RETENTION_VAR, <<"muc#roomconfig_message_retention">>).
 -define(MAX_USERS_DEFAULT_LIST,
         [5, 10, 20, 30, 50, 100, 200, 500, 1000, 2000, 5000]).
 
@@ -450,7 +451,7 @@ init_new(#{init_type := start_new, host_type := HostType, muc_host := Host,
                    http_auth_pool = HttpAuthPool,
                    hibernate_timeout = read_hibernate_timeout(HostType),
                    occupant_id_salt = new_occupant_id_salt()},
-    State1 = set_opts(DefRoomOpts, State),
+    State1 = schedule_message_expiry(set_opts(DefRoomOpts, State)),
     State2 = set_affiliation(Creator, owner, State1),
     ?LOG_INFO(ls(#{what => muc_room_started,
                    creator_jid => jid:to_binary(Creator)}, State)),
@@ -494,7 +495,8 @@ init_restored(#{init_type := start_restored,
                                    })),
     mongoose_instrument:execute(mod_muc_process_recreations, #{host_type => HostType},
                                 #{count => 1, jid => RoomJid}),
-    State1 = maybe_add_occupant_id_salt(State),
+    %% Messages that expired while the room was stopped are deleted before it serves anyone
+    State1 = expire_messages(maybe_add_occupant_id_salt(State)),
     {ok, normal_state, State1, State1#state.hibernate_timeout}.
 
 %% @doc In the locked state StateData contains the same settings it previously
@@ -899,8 +901,80 @@ handle_info(stop_persistent_room_process, normal_state,
             #state{room = RoomName,
                    config = #config{persistent = true}} = StateData) ->
     maybe_stop_persistent_room(RoomName, is_empty_room(StateData), StateData);
+handle_info({expire_messages, Ref}, StateName,
+            #state{retention_timer = Ref, hibernate_timeout = Timeout} = StateData) ->
+    {next_state, StateName, expire_messages(StateData#state{retention_timer = undefined}), Timeout};
 handle_info(_Info, StateName, #state{hibernate_timeout = Timeout} = StateData) ->
     {next_state, StateName, StateData, Timeout}.
+
+%%%----------------------------------------------------------------------
+%%% Message retention
+%%%
+%%% A room with message_retention set deletes older messages from its MAM archive
+%%% and its in-memory history: when it starts, when the setting changes, and then
+%%% periodically while it runs.
+
+-define(MAX_RETENTION_CHECK_INTERVAL, 3600).
+-define(MIN_RETENTION_CHECK_INTERVAL, 60).
+
+-spec expire_messages(state()) -> state().
+expire_messages(StateData = #state{config = #config{message_retention = 0}}) ->
+    StateData;
+expire_messages(StateData = #state{config = #config{message_retention = Retention},
+                                   host_type = HostType, jid = RoomJID}) ->
+    case gen_mod:is_loaded(HostType, mod_mam_muc) of
+        true ->
+            Before = os:system_time(microsecond) - Retention * 1000000,
+            case mod_mam_api:delete_room_messages(RoomJID, Before) of
+                {ok, Count} when Count > 0 ->
+                    ?LOG_INFO(ls(#{what => muc_expired_messages_deleted, count => Count},
+                                 StateData));
+                {ok, _} ->
+                    ok;
+                {_, Reason} ->
+                    ?LOG_WARNING(ls(#{what => muc_expire_messages_failed, reason => Reason},
+                                    StateData))
+            end;
+        false ->
+            ok
+    end,
+    schedule_message_expiry(remove_expired_history(StateData)).
+
+-spec schedule_message_expiry(state()) -> state().
+schedule_message_expiry(StateData) ->
+    %% A pending timer of an earlier schedule is ignored by handle_info, as its reference differs
+    case (StateData#state.config)#config.message_retention of
+        0 ->
+            StateData#state{retention_timer = undefined};
+        Retention ->
+            Interval = max(?MIN_RETENTION_CHECK_INTERVAL,
+                           min(Retention, ?MAX_RETENTION_CHECK_INTERVAL)),
+            Ref = make_ref(),
+            erlang:send_after(timer:seconds(Interval), self(), {expire_messages, Ref}),
+            StateData#state{retention_timer = Ref}
+    end.
+
+%% @doc A changed retention takes effect at once
+-spec maybe_restart_message_retention(config(), state()) -> state().
+maybe_restart_message_retention(#config{message_retention = Same},
+                                StateData = #state{config = #config{message_retention = Same}}) ->
+    StateData;
+maybe_restart_message_retention(_OldConfig, StateData) ->
+    expire_messages(StateData).
+
+-spec remove_expired_history(state()) -> state().
+remove_expired_history(StateData = #state{history = LQ = #lqueue{queue = Q}}) ->
+    Expired = expired_history(StateData),
+    Q1 = queue:filter(fun(Item) -> not lists:member(Item, Expired) end, Q),
+    StateData#state{history = LQ#lqueue{queue = Q1, len = queue:len(Q1)}}.
+
+-spec expired_history(state()) -> [tuple()].
+expired_history(#state{config = #config{message_retention = 0}}) ->
+    [];
+expired_history(#state{config = #config{message_retention = Retention}, history = History}) ->
+    Oldest = os:system_time(second) - Retention,
+    [Item || Item = {_Nick, _Packet, _HaveSubject, SystemTime, _Size} <- lqueue_to_list(History),
+             SystemTime < Oldest].
 
 maybe_stop_persistent_room(RoomName, true, State) ->
     do_stop_persistent_room(RoomName, State);
@@ -3248,7 +3322,8 @@ send_history(JID, Shift, StateData) ->
                   JID,
                   Packet, ?LOCATION)),
           B or HaveSubject
-      end, false, lists:nthtail(Shift, lqueue_to_list(StateData#state.history))).
+      end, false, lists:nthtail(Shift, lqueue_to_list(StateData#state.history))
+                  -- expired_history(StateData)).
 
 
 -spec send_subject(jid:jid(), state()) -> mongoose_acc:t().
@@ -4028,12 +4103,20 @@ get_config(StateData, From) ->
               Config#config.allow_visitor_status),
      boolxfield(<<"Allow visitors to change nickname">>,
              <<"muc#roomconfig_allowvisitornickchange">>,
-              Config#config.allow_visitor_nickchange)
+              Config#config.allow_visitor_nickchange),
+     message_retention_field(Config)
     ],
     InstructionsTxt = <<"You need an x:data capable client to configure room">>,
     {result, [#xmlel{name = <<"instructions">>, children = [#xmlcdata{content = InstructionsTxt}]},
               mongoose_data_forms:form(#{title => Title, ns => ?NS_MUC_CONFIG, fields => Fields})],
      StateData}.
+
+-spec message_retention_field(config()) -> mongoose_data_forms:field().
+message_retention_field(Config) ->
+    #{type => <<"text-single">>,
+      label => <<"Delete messages after this many seconds (0 keeps them)">>,
+      var => ?MESSAGE_RETENTION_VAR,
+      values => [integer_to_binary(Config#config.message_retention)]}.
 
 -spec getmemberlist_field() -> mongoose_data_forms:field().
 getmemberlist_field() ->
@@ -4183,13 +4266,20 @@ set_xoption([{<<"muc#roomconfig_getmemberlist">>, Val} | Opts], Config) ->
                     ?SET_XOPT(maygetmemberlist, Roles)
             end
     end;
+set_xoption([{?MESSAGE_RETENTION_VAR, [Val]} | Opts], Config) ->
+    try binary_to_integer(Val) of
+        I when I >= 0 -> set_xoption(Opts, Config#config{message_retention = I});
+        _ -> {error, mongoose_xmpp_errors:bad_request()}
+    catch
+        _:_ -> {error, mongoose_xmpp_errors:bad_request()}
+    end;
 set_xoption([_ | _Opts], _Config) ->
     {error, mongoose_xmpp_errors:bad_request()}.
 
 
 -spec change_config(config(), state()) -> {'result', [], state()}.
 change_config(Config, StateData) ->
-    NSD = StateData#state{config = Config},
+    NSD = maybe_restart_message_retention(StateData#state.config, StateData#state{config = Config}),
     case {(StateData#state.config)#config.persistent,
       Config#config.persistent} of
     {_, true} ->
@@ -4269,6 +4359,8 @@ set_opts([{Opt, Val} | Opts], SD=#state{config = C = #config{}}) ->
             SD#state{config = C#config{max_users = MaxUsers}};
         maygetmemberlist ->
             SD#state{config = C#config{maygetmemberlist = Val}};
+        message_retention ->
+            SD#state{config = C#config{message_retention = Val}};
         affiliations ->
             SD#state{affiliations = maps:from_list(Val)};
         subject ->
@@ -4317,6 +4409,7 @@ make_opts(StateData) ->
      ?MAKE_CONFIG_OPT(anonymous),
      ?MAKE_CONFIG_OPT(max_users),
      ?MAKE_CONFIG_OPT(maygetmemberlist),
+     ?MAKE_CONFIG_OPT(message_retention),
      {affiliations, maps:to_list(StateData#state.affiliations)},
      {subject, StateData#state.subject},
      {subject_author, StateData#state.subject_author}
@@ -4437,8 +4530,12 @@ room_features(Config, StateData) ->
 iq_disco_info_extras(StateData) ->
     Len = integer_to_binary(maps:size(StateData#state.users)),
     Description = (StateData#state.config)#config.description,
+    Retention = (StateData#state.config)#config.message_retention,
     Fields = [info_field(<<"Room description">>, <<"muc#roominfo_description">>, Description),
-              info_field(<<"Number of occupants">>, <<"muc#roominfo_occupants">>, Len)],
+              info_field(<<"Number of occupants">>, <<"muc#roominfo_occupants">>, Len)]
+        ++ [info_field(<<"Messages are deleted after this many seconds">>,
+                       <<"muc#roominfo_message_retention">>, integer_to_binary(Retention))
+            || Retention > 0],
     Info = #{xmlns => <<"http://jabber.org/protocol/muc#roominfo">>, fields => Fields},
     mongoose_disco:info_list_to_xml([Info]).
 

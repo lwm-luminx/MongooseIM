@@ -122,6 +122,7 @@ known_room_opt_keys() ->
      anonymous,
      max_users,
      maygetmemberlist,
+     message_retention,
      subject,
      subject_author,
      affiliations,

@@ -432,6 +432,18 @@ Available room configuration options to be overridden in the initial state:
     
     An array of roles and/or privileges that enable retrieving the room's member list.
 
+* `modules.mod_muc.default_room.message_retention`
+    * **Syntax:** non-negative integer, seconds
+    * **Default:** `0`
+    * **Example:** `message_retention = 604800`
+
+    Messages older than this are deleted from the room's archive ([`mod_mam`](mod_mam.md) with a backend that supports deleting, e.g. `rdbms`) and are left out of the history sent to new occupants.
+    `0` keeps messages.
+    Room owners can change it with the `muc#roomconfig_message_retention` field of the room configuration form, and admins with `messageRetention` in the GraphQL room configuration.
+    A running room deletes expired messages when the setting changes and then periodically (every `message_retention` seconds, between one minute and one hour);
+    a stopped room does it when it is started again, before it serves any request.
+    The room's disco#info includes the value as `muc#roominfo_message_retention`.
+
 * `modules.mod_muc.default_room.affiliations` 
     * **Syntax:** array of tables with keys:
         * `user` - non-empty string,

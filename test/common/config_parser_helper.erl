@@ -1044,6 +1044,7 @@ default_room_opts() ->
       anonymous => true,
       max_users => 200,
       maygetmemberlist => [],
+      message_retention => 0,
       affiliations => [],
       subject => <<>>,
       subject_author => <<>>}.

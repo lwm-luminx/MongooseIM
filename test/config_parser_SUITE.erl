@@ -2438,6 +2438,7 @@ mod_muc_default_room(_Config) ->
     ?cfgh(P ++ [max_users],  100, T(<<"max_users">>, 100)),
     ?cfgh(P ++ [maygetmemberlist], [moderator],
           T(<<"maygetmemberlist">>, [<<"moderator">>])),
+    ?cfgh(P ++ [message_retention], 86400, T(<<"message_retention">>, 86400)),
     ?cfgh(P ++ [subject], <<"Lambda days">>, T(<<"subject">>, <<"Lambda days">>)),
     ?cfgh(P ++ [subject_author], <<"Alice">>, T(<<"subject_author">>, <<"Alice">>)),
     ?errh(T(<<"title">>, true)),
@@ -2461,6 +2462,7 @@ mod_muc_default_room(_Config) ->
     ?errh(T(<<"max_users">>, 0)),
     ?errh(T(<<"maygetmemberlist">>, <<"moderator">>)),
     ?errh(T(<<"maygetmemberlist">>, [<<>>])),
+    ?errh(T(<<"message_retention">>, -1)),
     ?errh(T(<<"subject">>, [<<"subjective">>])),
     ?errh(T(<<"subject_author">>, 1)).
 

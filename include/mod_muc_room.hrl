@@ -44,7 +44,10 @@
                  password = <<>>,
                  anonymous = true               :: boolean(),
                  max_users = ?MAX_USERS_DEFAULT :: pos_integer() | none,
-                 maygetmemberlist = []
+                 maygetmemberlist = [],
+                 %% Seconds after which messages are deleted from the room's archive and history;
+                 %% 0 keeps them
+                 message_retention = 0          :: non_neg_integer()
                 }).
 
 -record(user, {
@@ -95,7 +98,9 @@
                 hat_assignments = #{} :: #{jid:simple_jid() => [mod_muc_room:hat_uri()]},
                 %% Scoped hats: the hats each wearer (first bare JID) shows only to one viewer (second)
                 scoped_hat_assignments = #{} :: mod_muc_room:scoped_hat_assignments(),
-                hibernate_timeout = 90000 :: timeout()
+                hibernate_timeout = 90000 :: timeout(),
+                %% Timer of the next deletion of expired messages, see message_retention
+                retention_timer :: reference() | undefined
                }).
 
 -record(muc_online_users, {
