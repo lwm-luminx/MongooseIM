@@ -690,6 +690,49 @@ normal_state({route, From, ToNick, _Acc, #xmlel{name = <<"message">>} = Packet},
     end,
     next_normal_state(NewStateData);
 normal_state({route, From, ToNick, _Acc, #xmlel{name = <<"iq">>} = Packet}, StateData) ->
+    case is_self_ping(From, ToNick, Packet, StateData) of
+        true ->
+            reply_to_self_ping(From, ToNick, Packet, StateData),
+            next_normal_state(StateData);
+        false ->
+            route_iq_to_nick(From, ToNick, Packet, StateData)
+    end;
+normal_state({http_auth, AuthPid, Result, From, Nick, Packet, Role}, StateData) ->
+    AuthPids = StateData#state.http_auth_pids,
+    StateDataWithoutPid = StateData#state{http_auth_pids = lists:delete(AuthPid, AuthPids)},
+    NewStateData = handle_http_auth_result(Result, From, Nick, Packet, Role, StateDataWithoutPid),
+    destroy_temporary_room_if_empty(NewStateData, normal_state);
+normal_state(timeout, StateData = #state{host_type = HostType, jid = RoomJid}) ->
+    erlang:put(hibernated, os:timestamp()),
+    mongoose_instrument:execute(mod_muc_hibernations, #{host_type => HostType},
+                                #{count => 1, jid => RoomJid}),
+    {next_state, normal_state, StateData, hibernate};
+normal_state(_Event, StateData) ->
+    next_normal_state(StateData).
+
+%% XEP-0410: answer an occupant's ping to its own occupant JID on its behalf,
+%% so that the client learns it is still joined without a round trip to itself.
+-spec is_self_ping(jid:jid(), mod_muc:nick(), exml:element(), state()) -> boolean().
+is_self_ping(From, ToNick, Packet, StateData) ->
+    case jlib:iq_query_info(Packet) of
+        #iq{type = get, xmlns = ?NS_PING} ->
+            case maps:find(jid:to_lower(From), StateData#state.users) of
+                {ok, #user{nick = ToNick}} -> true;
+                _ -> false
+            end;
+        _ ->
+            false
+    end.
+
+-spec reply_to_self_ping(jid:jid(), mod_muc:nick(), exml:element(), state()) -> mongoose_acc:t().
+reply_to_self_ping(From, ToNick, Packet, StateData) ->
+    OccupantJID = jid:replace_resource(StateData#state.jid, ToNick),
+    IQ = jlib:iq_query_info(Packet),
+    Reply = jlib:iq_to_xml(IQ#iq{type = result, sub_el = []}),
+    mongoose_router:route(mongoose_acc:new(OccupantJID, From, Reply, ?LOCATION)).
+
+-spec route_iq_to_nick(jid:jid(), mod_muc:nick(), exml:element(), state()) -> fsm_return().
+route_iq_to_nick(From, ToNick, Packet, StateData) ->
     Lang = exml_query:attr(Packet, <<"xml:lang">>, <<>>),
     StanzaId = exml_query:attr(Packet, <<"id">>, <<>>),
     FunRouteNickIq = fun(JID) ->
@@ -708,18 +751,6 @@ normal_state({route, From, ToNick, _Acc, #xmlel{name = <<"iq">>} = Packet}, Stat
         [] -> FunRouteNickIq(false);
         JIDs -> lists:foreach(FunRouteNickIq, JIDs)
     end,
-    next_normal_state(StateData);
-normal_state({http_auth, AuthPid, Result, From, Nick, Packet, Role}, StateData) ->
-    AuthPids = StateData#state.http_auth_pids,
-    StateDataWithoutPid = StateData#state{http_auth_pids = lists:delete(AuthPid, AuthPids)},
-    NewStateData = handle_http_auth_result(Result, From, Nick, Packet, Role, StateDataWithoutPid),
-    destroy_temporary_room_if_empty(NewStateData, normal_state);
-normal_state(timeout, StateData = #state{host_type = HostType, jid = RoomJid}) ->
-    erlang:put(hibernated, os:timestamp()),
-    mongoose_instrument:execute(mod_muc_hibernations, #{host_type => HostType},
-                                #{count => 1, jid => RoomJid}),
-    {next_state, normal_state, StateData, hibernate};
-normal_state(_Event, StateData) ->
     next_normal_state(StateData).
 
 normal_state({set_admin_items, UJID, Items}, _From,

@@ -27,6 +27,7 @@
 -author('alexey@process-one.net').
 -xep([{xep, 45}, {version, "1.34.5"}]).
 -xep([{xep, 249}, {version, "1.2"}]).
+-xep([{xep, 410}, {version, "1.1.0"}]).
 -behaviour(gen_server).
 -behaviour(gen_mod).
 -behaviour(mongoose_packet_handler).
@@ -937,7 +938,7 @@ identity() ->
 
 features(HostType) ->
     [?NS_DISCO_INFO, ?NS_DISCO_ITEMS, ?NS_MUC, ?NS_MUC_UNIQUE, ?NS_REGISTER, ?NS_RSM, ?NS_VCARD,
-     ?NS_CONFERENCE] ++ occupant_id_features(HostType).
+     ?NS_CONFERENCE, ?NS_MUC_SELF_PING_OPT] ++ occupant_id_features(HostType).
 
 %% Occupant IDs (XEP-0421) are enabled for all rooms, so the service advertises them as well
 occupant_id_features(HostType) ->

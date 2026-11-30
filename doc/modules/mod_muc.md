@@ -44,6 +44,10 @@ Other occupants get a `forbidden` error.
 Administrators can do the same with the `muc.moderateMessage` command of the [GraphQL admin API](../graphql-api/Admin-GraphQL.md) (or `mongooseimctl muc moderateMessage`).
 In this case the moderator is the room itself.
 
+Rooms also implement the optimisation from [XEP-0410: MUC Self-Ping (Schrödinger's Chat)](https://xmpp.org/extensions/xep-0410.html):
+when a joined occupant pings its own occupant JID, the room answers on the client's behalf,
+and a user who is no longer joined gets a `not-acceptable` error, so the client knows it has to rejoin.
+
 ## Options
 
 ### `modules.mod_muc.host`

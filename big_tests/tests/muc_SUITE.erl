@@ -72,6 +72,7 @@
 -define(NS_MUC_ROOMCONFIG, <<"http://jabber.org/protocol/muc#roomconfig">>).
 -define(NS_MUC_STABLE_ID, <<"http://jabber.org/protocol/muc#stable_id">>).
 -define(NS_MESSAGE_MODERATE, <<"urn:xmpp:message-moderate:1">>).
+-define(NS_MUC_SELF_PING_OPT, <<"http://jabber.org/protocol/muc#self-ping-optimization">>).
 
 
 -define(assert_equal(E, V), (
@@ -225,6 +226,9 @@ groups() ->
                                  groupchat_user_enter_twice,
                                  groupchat_user_enter_no_nickname,
                                  groupchat_user_enter_old_protocol,
+                                 self_ping_is_answered_by_the_room,
+                                 self_ping_with_another_nick_is_forwarded,
+                                 self_ping_from_non_occupant_is_rejected,
                                  muc_user_enter,
                                  enter_non_anonymous_room,
                                  deny_access_to_password_protected_room,
@@ -2458,6 +2462,45 @@ groupchat_user_enter(ConfigIn) ->
         From = exml_query:attr(Presence, <<"from">>)
     end).
 
+%% XEP-0410: the room answers a joined occupant's ping to its own occupant JID
+self_ping_is_answered_by_the_room(ConfigIn) ->
+    UserSpecs = [{alice, 1}, {bob, 1}],
+    story_with_room(ConfigIn, [], UserSpecs, fun(Config, _Alice, Bob) ->
+        Room = ?config(room, Config),
+        populate_room_with_users([Bob], Config),
+        escalus:send(Bob, stanza_ping(room_address(Room, nick(Bob)))),
+        Result = escalus:wait_for_stanza(Bob),
+        escalus:assert(is_iq_result, Result),
+        escalus:assert(is_stanza_from, [room_address(Room, nick(Bob))], Result),
+        escalus_assert:has_no_stanzas(Bob)
+    end).
+
+%% Pings to another occupant still reach that occupant's client
+self_ping_with_another_nick_is_forwarded(ConfigIn) ->
+    UserSpecs = [{alice, 1}, {bob, 1}, {kate, 1}],
+    story_with_room(ConfigIn, [], UserSpecs, fun(Config, _Alice, Bob, Kate) ->
+        Room = ?config(room, Config),
+        populate_room_with_users([Bob, Kate], Config),
+        escalus:send(Bob, stanza_ping(room_address(Room, nick(Kate)))),
+        Ping = escalus:wait_for_stanza(Kate),
+        escalus:assert(is_iq_get, Ping),
+        escalus:assert(is_stanza_from, [room_address(Room, nick(Bob))], Ping)
+    end).
+
+%% A user who is not joined gets not-acceptable, so a client knows it has to rejoin
+self_ping_from_non_occupant_is_rejected(ConfigIn) ->
+    UserSpecs = [{alice, 1}, {bob, 1}],
+    story_with_room(ConfigIn, [], UserSpecs, fun(Config, _Alice, Bob) ->
+        Room = ?config(room, Config),
+        escalus:send(Bob, stanza_ping(room_address(Room, nick(Bob)))),
+        Error = escalus:wait_for_stanza(Bob),
+        escalus:assert(is_iq_error, Error),
+        escalus:assert(is_error, [<<"cancel">>, <<"not-acceptable">>], Error)
+    end).
+
+stanza_ping(To) ->
+    escalus_stanza:to(escalus_stanza:iq_get(<<"urn:xmpp:ping">>, []), To).
+
 groupchat_user_enter_twice(ConfigIn) ->
     UserSpecs = [{alice, 1}, {bob, 1}],
     story_with_room(ConfigIn, [], UserSpecs, fun(Config, _Alice, Bob) ->
@@ -3621,7 +3664,8 @@ disco_features(Config) ->
                                   ?NS_INBAND_REGISTER,
                                   ?NS_RSM,
                                   ?NS_VCARD,
-                                  ?NS_JABBER_X_CONF]).
+                                  ?NS_JABBER_X_CONF,
+                                  ?NS_MUC_SELF_PING_OPT]).
 
 disco_features_with_mam(Config) ->
     disco_features_story(Config, [?NS_DISCO_INFO,
@@ -3631,7 +3675,8 @@ disco_features_with_mam(Config) ->
                                   ?NS_INBAND_REGISTER,
                                   ?NS_RSM,
                                   ?NS_VCARD,
-                                  ?NS_JABBER_X_CONF |
+                                  ?NS_JABBER_X_CONF,
+                                  ?NS_MUC_SELF_PING_OPT |
                                   mam_helper:namespaces()]).
 
 disco_rooms(Config) ->
