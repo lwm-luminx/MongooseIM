@@ -26,7 +26,9 @@ groups() ->
        messages_type_error_false,
        other_message_types_return_false,
        must_be_rejected,
-       must_be_accepted
+       must_be_accepted,
+       reactions_are_archived,
+       reactions_do_not_reach_inbox
       ]}
     ].
 
@@ -110,6 +112,23 @@ must_be_accepted(_) ->
                    is_valid_message(Mod, Dir, Msg, Acm)),
     run_prop(?FUNCTION_NAME, Prop).
 
+reactions_are_archived(_) ->
+    MsgDef = ?LET({Attrs, Children},
+                  {gen_attrs(good), gen_children(reactions, [no_store, delay, result])},
+                  packet(<<"message">>, Attrs, Children)),
+    Prop = ?FORALL({Mod, Dir, Msg, Acm},
+                   {oneof([mod_mam_pm, mod_mam_muc]), gen_directions(), MsgDef, gen_arc_markers()},
+                   is_valid_message(Mod, Dir, Msg, Acm)),
+    run_prop(?FUNCTION_NAME, Prop).
+
+reactions_do_not_reach_inbox(_) ->
+    Msg = packet(<<"message">>, attrs(alice(), bob(), <<"chat">>), [reactions()]),
+    ?assertNot(is_valid_message(mod_inbox, incoming, Msg, true)),
+    ?assert(is_valid_message(mod_mam_pm, incoming, Msg, false)),
+    NoId = packet(<<"message">>, attrs(alice(), bob(), <<"chat">>),
+                  [#xmlel{name = <<"reactions">>, attrs = #{<<"xmlns">> => ?NS_REACTIONS}}]),
+    ?assertNot(is_valid_message(mod_mam_pm, incoming, NoId, false)).
+
 %% Generators
 gen_modules() ->
     oneof([mod_mam_pm, mod_inbox]).
@@ -145,8 +164,9 @@ gen_children(F1, F2) ->
     do_gen_children(F1, F2).
 
 do_gen_children(ForceOneYes, MustNotContain) ->
-    ?LET({B1, B2, B3, B4, B5, B6, B7, OneYes},
-         {boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), ForceOneYes},
+    ?LET({B1, B2, B3, B4, B5, B6, B7, B8, OneYes},
+         {boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(),
+          ForceOneYes},
          begin
              Elems = [{body, body(), B1},
                       {store, store(), B2},
@@ -154,7 +174,8 @@ do_gen_children(ForceOneYes, MustNotContain) ->
                       {retraction, retraction(), B4},
                       {result, mam_result(), B5},
                       {delay, offline_delay(), B6},
-                      {no_store, no_store(), B7}],
+                      {no_store, no_store(), B7},
+                      {reactions, reactions(), B8}],
              Children = [ maybe_get(Val, OneYes, MustNotContain) || Val <- Elems ],
              lists:filter(fun(El) -> El =/= false end, Children)
          end).
@@ -180,6 +201,10 @@ mam_result() ->
            attrs = #{<<"id">> => bin(), <<"queryid">> => bin(), <<"xmlns">> => ?NS_MAM_06}}.
 offline_delay() ->
     #xmlel{name = <<"delay">>, attrs = #{<<"stamp">> => bin(), <<"xmlns">> => ?NS_DELAY}}.
+reactions() ->
+    #xmlel{name = <<"reactions">>,
+           attrs = #{<<"id">> => bin(), <<"xmlns">> => ?NS_REACTIONS},
+           children = [#xmlel{name = <<"reaction">>, children = [#xmlcdata{content = <<"👍"/utf8>>}]}]}.
 no_store() ->
     #xmlel{name = <<"no-store">>, attrs = #{<<"xmlns">> => ?NS_HINTS}}.
 store() ->

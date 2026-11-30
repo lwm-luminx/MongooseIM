@@ -356,8 +356,11 @@ is_valid_message_type(mod_inbox, _, <<"groupchat">>) -> true;
 is_valid_message_type(_, incoming, <<"groupchat">>) -> true;
 is_valid_message_type(_, _, _) -> false.
 
-is_valid_message(_Mod, _Dir, Packet, ArchiveChatMarkers) ->
+is_valid_message(Mod, _Dir, Packet, ArchiveChatMarkers) ->
     Body       = exml_query:subelement(Packet, <<"body">>, false),
+    %% XEP-0444 reactions are archived even without a store hint, so that history
+    %% shows them; they don't count as new inbox content
+    Reactions  = Mod =/= mod_inbox andalso has_reactions(Packet),
     ChatMarker = ArchiveChatMarkers
                  andalso has_chat_marker(Packet),
     Retract    = get_retract_id(Packet) =/= none,
@@ -370,7 +373,7 @@ is_valid_message(_Mod, _Dir, Packet, ArchiveChatMarkers) ->
     %% Message Processing Hints (XEP-0334)
     Store      = exml_query:path(Packet, [{element_with_ns, <<"store">>, ?NS_HINTS}], false),
 
-    has_any([Store, Body, ChatMarker, Retract]) andalso not has_any([Result, Delay, NoStore]).
+    has_any([Store, Body, ChatMarker, Retract, Reactions]) andalso not has_any([Result, Delay, NoStore]).
 
 has_any(Elements) ->
     lists:any(fun
@@ -381,6 +384,13 @@ has_any(Elements) ->
 
 has_chat_marker(Packet) ->
     mongoose_chat_markers:has_chat_markers(Packet).
+
+-spec has_reactions(exml:element()) -> boolean().
+has_reactions(Packet) ->
+    case exml_query:subelement_with_name_and_ns(Packet, <<"reactions">>, ?NS_REACTIONS) of
+        undefined -> false;
+        Reactions -> exml_query:attr(Reactions, <<"id">>) =/= undefined
+    end.
 
 -spec get_retract_id(false, exml:element()) -> none;
                     (true, exml:element()) -> none | retraction_id().
