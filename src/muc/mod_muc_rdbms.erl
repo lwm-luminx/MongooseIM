@@ -407,6 +407,8 @@ kv_to_opt({<<"maygetmemberlist">>, Value}) ->
     {true, {maygetmemberlist, Value}};
 kv_to_opt({<<"message_retention">>, Value}) ->
     {true, {message_retention, Value}};
+kv_to_opt({<<"vcard">>, Value}) ->
+    {true, {vcard, Value}};
 kv_to_opt({<<"subject">>, Value}) ->
     {true, {subject, Value}};
 kv_to_opt({<<"subject_author">>, Value}) ->

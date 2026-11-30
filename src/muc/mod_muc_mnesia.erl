@@ -123,6 +123,7 @@ known_room_opt_keys() ->
      max_users,
      maygetmemberlist,
      message_retention,
+     vcard,
      subject,
      subject_author,
      affiliations,

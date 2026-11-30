@@ -100,7 +100,9 @@
                 scoped_hat_assignments = #{} :: mod_muc_room:scoped_hat_assignments(),
                 hibernate_timeout = 90000 :: timeout(),
                 %% Timer of the next deletion of expired messages, see message_retention
-                retention_timer :: reference() | undefined
+                retention_timer :: reference() | undefined,
+                %% The room's own vCard (XEP-0486 room avatar), set by owners
+                vcard :: exml:element() | undefined
                }).
 
 -record(muc_online_users, {
