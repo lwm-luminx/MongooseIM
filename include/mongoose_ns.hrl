@@ -117,6 +117,7 @@
 
 -define(NS_FASTEN,              <<"urn:xmpp:fasten:0">>).
 -define(NS_OCCUPANT_ID,         <<"urn:xmpp:occupant-id:0">>).
+-define(NS_REACTIONS,           <<"urn:xmpp:reactions:0">>).
 -define(NS_RETRACT,             <<"urn:xmpp:message-retract:0">>).
 -define(NS_RETRACT_TOMBSTONE,   <<"urn:xmpp:message-retract:0#tombstone">>).
 -define(NS_RETRACT_1,           <<"urn:xmpp:message-retract:1">>).

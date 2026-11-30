@@ -21,6 +21,7 @@
 -xep([{xep, 441}, {version, "0.2.0"}]).
 -xep([{xep, 424}, {version, "0.3.0"}]).
 -xep([{xep, 431}, {version, "0.2.0"}]).
+-xep([{xep, 444}, {version, "0.1.1"}]).
 
 -include("mod_mam.hrl").
 -include("mongoose_config_spec.hrl").
