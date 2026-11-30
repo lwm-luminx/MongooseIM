@@ -215,6 +215,10 @@ groups() ->
                                  groupchat_user_enter_twice,
                                  groupchat_user_enter_no_nickname,
                                  groupchat_user_enter_old_protocol,
+                                 room_vcard_is_empty_by_default,
+                                 owner_sets_room_avatar,
+                                 non_owner_cannot_set_room_vcard,
+                                 too_large_room_vcard_is_rejected,
                                  muc_user_enter,
                                  enter_non_anonymous_room,
                                  deny_access_to_password_protected_room,
@@ -2301,6 +2305,75 @@ groupchat_user_enter(ConfigIn) ->
         From = exml_query:attr(Presence, <<"from">>)
     end).
 
+%% XEP-0486: MUC Avatars
+
+room_vcard_is_empty_by_default(ConfigIn) ->
+    story_with_room(ConfigIn, [], [{alice, 1}, {bob, 1}], fun(Config, _Alice, Bob) ->
+        Result = escalus:send_iq_and_wait_for_result(
+                   Bob, stanza_room_vcard_get(?config(room, Config))),
+        VCard = exml_query:subelement(Result, <<"vCard">>),
+        ?assertEqual(<<"vcard-temp">>, exml_query:attr(VCard, <<"xmlns">>)),
+        ?assertEqual([], VCard#xmlel.children)
+    end).
+
+owner_sets_room_avatar(ConfigIn) ->
+    story_with_room(ConfigIn, [], [{alice, 1}, {bob, 1}], fun(Config, Alice, Bob) ->
+        Room = ?config(room, Config),
+        populate_room_with_users([Bob], Config),
+        Photo = <<"not really a PNG">>,
+        Hash = binary:encode_hex(crypto:hash(sha, Photo), lowercase),
+        escalus:send_iq_and_wait_for_result(Alice, stanza_room_vcard_set(Room, room_vcard(Photo))),
+        %% Occupants learn the new avatar hash from the room JID
+        Presence = escalus:wait_for_stanza(Bob),
+        escalus:assert(is_presence, Presence),
+        escalus:assert(is_stanza_from, [room_address(Room)], Presence),
+        ?assertEqual(Hash, exml_query:path(Presence, [{element_with_ns, <<"x">>, <<"vcard-temp:x:update">>},
+                                                      {element, <<"photo">>}, cdata])),
+        %% Anyone reads the vCard, and disco#info has the hash
+        Result = escalus:send_iq_and_wait_for_result(Bob, stanza_room_vcard_get(Room)),
+        ?assertEqual(base64:encode(Photo),
+                     exml_query:path(Result, [{element, <<"vCard">>}, {element, <<"PHOTO">>},
+                                              {element, <<"BINVAL">>}, cdata])),
+        escalus:send(Bob, escalus_stanza:disco_info(room_address(Room))),
+        Info = escalus:wait_for_stanza(Bob),
+        ?assertEqual(Hash, form_field_value(<<"muc#roominfo_avatarhash">>, Info)),
+        %% Removing the photo is announced with an empty hash
+        escalus:send_iq_and_wait_for_result(
+          Alice, stanza_room_vcard_set(Room, #xmlel{name = <<"vCard">>,
+                                                    attrs = #{<<"xmlns">> => <<"vcard-temp">>}})),
+        Presence2 = escalus:wait_for_stanza(Bob),
+        ?assertEqual(undefined, exml_query:path(Presence2, [{element, <<"x">>}, {element, <<"photo">>},
+                                                            cdata]))
+    end).
+
+non_owner_cannot_set_room_vcard(ConfigIn) ->
+    story_with_room(ConfigIn, [], [{alice, 1}, {bob, 1}], fun(Config, _Alice, Bob) ->
+        escalus:send(Bob, stanza_room_vcard_set(?config(room, Config), room_vcard(<<"x">>))),
+        escalus:assert(is_error, [<<"auth">>, <<"forbidden">>], escalus:wait_for_stanza(Bob))
+    end).
+
+too_large_room_vcard_is_rejected(ConfigIn) ->
+    story_with_room(ConfigIn, [], [{alice, 1}], fun(Config, Alice) ->
+        Huge = crypto:strong_rand_bytes(70000),
+        escalus:send(Alice, stanza_room_vcard_set(?config(room, Config), room_vcard(Huge))),
+        escalus:assert(is_error, [<<"cancel">>, <<"not-acceptable">>], escalus:wait_for_stanza(Alice))
+    end).
+
+room_vcard(Photo) ->
+    #xmlel{name = <<"vCard">>, attrs = #{<<"xmlns">> => <<"vcard-temp">>},
+           children = [#xmlel{name = <<"PHOTO">>,
+                              children = [#xmlel{name = <<"TYPE">>,
+                                                 children = [#xmlcdata{content = <<"image/png">>}]},
+                                          #xmlel{name = <<"BINVAL">>,
+                                                 children = [#xmlcdata{content = base64:encode(Photo)}]}]}]}.
+
+stanza_room_vcard_get(Room) ->
+    VCard = #xmlel{name = <<"vCard">>, attrs = #{<<"xmlns">> => <<"vcard-temp">>}},
+    escalus_stanza:to(escalus_stanza:iq(<<"get">>, [VCard]), room_address(Room)).
+
+stanza_room_vcard_set(Room, VCard) ->
+    escalus_stanza:to(escalus_stanza:iq(<<"set">>, [VCard]), room_address(Room)).
+
 groupchat_user_enter_twice(ConfigIn) ->
     UserSpecs = [{alice, 1}, {bob, 1}],
     story_with_room(ConfigIn, [], UserSpecs, fun(Config, _Alice, Bob) ->
@@ -3501,6 +3574,7 @@ disco_info_with_mam(Config) ->
 muc_namespaces() ->
     [?NS_MUC,
      ?NS_MUC_STABLE_ID,
+     <<"vcard-temp">>,
      <<"muc_public">>,
      <<"muc_persistent">>,
      <<"muc_open">>,

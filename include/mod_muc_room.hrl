@@ -88,7 +88,9 @@
                 room_queue = queue:new(),
                 http_auth_pool = none :: none | mongoose_http_client:pool(),
                 http_auth_pids = [] :: [pid()],
-                hibernate_timeout = 90000 :: timeout()
+                hibernate_timeout = 90000 :: timeout(),
+                %% The room's own vCard (XEP-0486 room avatar), set by owners
+                vcard :: exml:element() | undefined
                }).
 
 -record(muc_online_users, {

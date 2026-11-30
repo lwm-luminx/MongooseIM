@@ -917,6 +917,7 @@ default_mod_config(mod_muc) ->
       max_room_id => infinity,
       max_room_name => infinity,
       max_room_desc => infinity,
+      max_room_vcard_size => 65536,
       min_message_interval => 0,
       min_presence_interval => 0,
       max_users => 200,

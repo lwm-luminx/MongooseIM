@@ -27,6 +27,7 @@
 -author('alexey@process-one.net').
 -xep([{xep, 45}, {version, "1.34.5"}]).
 -xep([{xep, 249}, {version, "1.2"}]).
+-xep([{xep, 486}, {version, "0.1.0"}]).
 -behaviour(gen_server).
 -behaviour(gen_mod).
 -behaviour(mongoose_packet_handler).
@@ -232,6 +233,8 @@ config_spec() ->
                                                 validate = non_negative},
                  <<"max_room_desc">> => #option{type = int_or_infinity,
                                                 validate = non_negative},
+                 <<"max_room_vcard_size">> => #option{type = integer,
+                                                      validate = non_negative},
                  <<"min_message_interval">> => #option{type = integer,
                                                        validate = non_negative},
                  <<"min_presence_interval">> => #option{type = integer,
@@ -273,6 +276,7 @@ defaults() ->
       <<"max_room_id">> => infinity,
       <<"max_room_name">> => infinity,
       <<"max_room_desc">> => infinity,
+      <<"max_room_vcard_size">> => 65536,
       <<"min_message_interval">> => 0,
       <<"min_presence_interval">> => 0,
       <<"max_users">> => ?MAX_USERS_DEFAULT,

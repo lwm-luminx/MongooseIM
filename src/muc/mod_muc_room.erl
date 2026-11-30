@@ -3608,6 +3608,11 @@ set_opts([{Opt, Val} | Opts], SD=#state{config = C = #config{}}) ->
             SD#state{subject_author = Val};
         subject_timestamp ->
             SD#state{subject_timestamp = Val};
+        vcard ->
+            case exml:parse(Val) of
+                {ok, VCard} -> SD#state{vcard = VCard};
+                {error, _} -> SD
+            end;
         _ ->
             SD
        end,
@@ -3643,7 +3648,7 @@ make_opts(StateData) ->
      {affiliations, maps:to_list(StateData#state.affiliations)},
      {subject, StateData#state.subject},
      {subject_author, StateData#state.subject_author}
-    ].
+    ] ++ [{vcard, exml:to_binary(VCard)} || VCard <- [StateData#state.vcard], VCard =/= undefined].
 
 -spec destroy_room(exml:element(), state()) -> {result, [], stop}.
 destroy_room(DestroyEl, StateData) ->
@@ -3741,6 +3746,7 @@ identity(Name) ->
 room_features(Config) ->
     [?NS_MUC,
      ?NS_MUC_STABLE_ID,
+     ?NS_VCARD,
      config_opt_to_feature((Config#config.public),
                            <<"muc_public">>, <<"muc_hidden">>),
      config_opt_to_feature((Config#config.persistent),
@@ -3758,8 +3764,11 @@ room_features(Config) ->
 iq_disco_info_extras(StateData) ->
     Len = integer_to_binary(maps:size(StateData#state.users)),
     Description = (StateData#state.config)#config.description,
+    AvatarHash = room_avatar_hash(StateData),
     Fields = [info_field(<<"Room description">>, <<"muc#roominfo_description">>, Description),
-              info_field(<<"Number of occupants">>, <<"muc#roominfo_occupants">>, Len)],
+              info_field(<<"Number of occupants">>, <<"muc#roominfo_occupants">>, Len)]
+        ++ [info_field(<<"Avatar hash">>, <<"muc#roominfo_avatarhash">>, AvatarHash)
+            || AvatarHash =/= <<>>],
     Info = #{xmlns => <<"http://jabber.org/protocol/muc#roominfo">>, fields => Fields},
     mongoose_disco:info_list_to_xml([Info]).
 
@@ -4327,6 +4336,11 @@ route_iq(Acc, #routed_iq{iq = #iq{type = Type, xmlns = ?NS_DISCO_INFO, lang = La
     from = From} = Routed, StateData) ->
     Res = process_iq_disco_info(From, Type, Lang, StateData),
     do_route_iq(Acc, Res, Routed, StateData);
+route_iq(Acc, #routed_iq{iq = IQ = #iq{xmlns = ?NS_VCARD}, from = From}, StateData) ->
+    {IQRes, NewStateData} = process_iq_room_vcard(From, IQ, StateData),
+    mongoose_router:route(
+        mongoose_acc:update(StateData#state.jid, From, jlib:iq_to_xml(IQRes), Acc)),
+    {ok, NewStateData};
 route_iq(Acc, #routed_iq{iq = #iq{type = Type, xmlns = ?NS_DISCO_ITEMS}, from = From} = Routed,
     StateData) ->
     Res = process_iq_disco_items(From, Type, StateData),
@@ -4379,6 +4393,91 @@ do_route_iq(Acc, Res1, #routed_iq{iq = #iq{xmlns = XMLNS, sub_el = SubEl} = IQ,
         mongoose_acc:update(StateData#state.jid, From, jlib:iq_to_xml(IQRes), Acc)),
     RoutingResult.
 
+
+%%%----------------------------------------------------------------------
+%%% Room vCard and avatar (XEP-0486)
+%%%
+%%% Anyone may read the room's vCard; owners set it with a vCard-temp IQ to the room JID.
+%%% When the photo changes, occupants get a presence from the room JID with the new
+%%% avatar hash, and disco#info carries the hash in muc#roominfo_avatarhash.
+
+-spec process_iq_room_vcard(jid:jid(), jlib:iq(), state()) -> {jlib:iq(), state()}.
+process_iq_room_vcard(_From, IQ = #iq{type = get}, StateData) ->
+    {IQ#iq{type = result, sub_el = [room_vcard(StateData)]}, StateData};
+process_iq_room_vcard(From, IQ = #iq{type = set, sub_el = SubEl}, StateData) ->
+    MaxSize = get_opt(StateData, max_room_vcard_size),
+    case {get_affiliation(From, StateData), SubEl} of
+        {owner, #xmlel{name = <<"vCard">>}} ->
+            case byte_size(exml:to_binary(SubEl)) =< MaxSize of
+                true ->
+                    NewStateData = set_room_vcard(SubEl, StateData),
+                    {IQ#iq{type = result, sub_el = []}, NewStateData};
+                false ->
+                    ErrText = <<"The room's vCard is too large">>,
+                    Err = mongoose_xmpp_errors:not_acceptable(ErrText),
+                    {IQ#iq{type = error, sub_el = [SubEl, Err]}, StateData}
+            end;
+        {owner, _} ->
+            {IQ#iq{type = error, sub_el = [SubEl, mongoose_xmpp_errors:bad_request()]},
+             StateData};
+        _ ->
+            ErrText = <<"Only owners can change the room's vCard">>,
+            Err = mongoose_xmpp_errors:forbidden(ErrText),
+            {IQ#iq{type = error, sub_el = [SubEl, Err]}, StateData}
+    end;
+process_iq_room_vcard(_From, IQ = #iq{sub_el = SubEl}, StateData) ->
+    {IQ#iq{type = error, sub_el = [SubEl, mongoose_xmpp_errors:bad_request()]}, StateData}.
+
+-spec room_vcard(state()) -> exml:element().
+room_vcard(#state{vcard = undefined}) ->
+    #xmlel{name = <<"vCard">>, attrs = #{<<"xmlns">> => ?NS_VCARD}};
+room_vcard(#state{vcard = VCard}) ->
+    VCard.
+
+-spec set_room_vcard(exml:element(), state()) -> state().
+set_room_vcard(VCard, StateData) ->
+    OldHash = room_avatar_hash(StateData),
+    NewStateData = StateData#state{vcard = remove_empty_vcard(VCard)},
+    save_persistent_room_state(NewStateData),
+    case room_avatar_hash(NewStateData) of
+        OldHash -> ok;
+        NewHash -> broadcast_room_avatar_hash(NewHash, NewStateData)
+    end,
+    NewStateData.
+
+remove_empty_vcard(#xmlel{children = []}) -> undefined;
+remove_empty_vcard(VCard) -> VCard#xmlel{attrs = #{<<"xmlns">> => ?NS_VCARD}}.
+
+%% @doc SHA-1 of the photo, hex-encoded, as in XEP-0153; `<<>>' when the room has no photo
+-spec room_avatar_hash(state()) -> binary().
+room_avatar_hash(#state{vcard = undefined}) ->
+    <<>>;
+room_avatar_hash(#state{vcard = VCard}) ->
+    case exml_query:path(VCard, [{element, <<"PHOTO">>}, {element, <<"BINVAL">>}, cdata]) of
+        undefined ->
+            <<>>;
+        BinVal ->
+            Stripped = << <<C>> || <<C>> <= BinVal, C =/= $\s, C =/= $\n, C =/= $\r, C =/= $\t >>,
+            try base64:decode(Stripped) of
+                Photo -> binary:encode_hex(crypto:hash(sha, Photo), lowercase)
+            catch
+                error:_ -> <<>>
+            end
+    end.
+
+-spec broadcast_room_avatar_hash(binary(), state()) -> ok.
+broadcast_room_avatar_hash(Hash, StateData = #state{jid = RoomJID}) ->
+    Photo = case Hash of
+                <<>> -> #xmlel{name = <<"photo">>};
+                _ -> #xmlel{name = <<"photo">>, children = [#xmlcdata{content = Hash}]}
+            end,
+    Presence = #xmlel{name = <<"presence">>,
+                      children = [#xmlel{name = <<"x">>,
+                                         attrs = #{<<"xmlns">> => ?NS_VCARD_UPDATE},
+                                         children = [Photo]}]},
+    maps:foreach(fun(_LJID, #user{jid = JID}) ->
+                         mongoose_router:route(mongoose_acc:new(RoomJID, JID, Presence, ?LOCATION))
+                 end, StateData#state.users).
 
 -spec route_nick_message(routed_nick_message(), state()) -> state().
 route_nick_message(#routed_nick_message{decide = {expulse_sender, _Reason},

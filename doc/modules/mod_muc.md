@@ -99,6 +99,16 @@ Maximum room name length.
  
 Maximum room description length.
 
+### `modules.mod_muc.max_room_vcard_size`
+ * **Syntax:** non-negative integer, bytes
+ * **Default:** `65536`
+ * **Example:** `max_room_vcard_size = 262144`
+
+Maximum size of a room's own vCard, which holds the room avatar ([XEP-0486: MUC Avatars](https://xmpp.org/extensions/xep-0486.html)).
+Room owners set it with a vCard-temp IQ to the room JID; anyone can read it.
+When the photo changes, occupants get a presence from the room JID with the new hash,
+and the room's disco#info includes it in the `muc#roominfo_avatarhash` field.
+
 ### `modules.mod_muc.min_message_interval` 
  * **Syntax:** non-negative integer
  * **Default:** `0`

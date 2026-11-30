@@ -405,6 +405,8 @@ kv_to_opt({<<"max_users">>, Value}) ->
     {true, {max_users, Value}};
 kv_to_opt({<<"maygetmemberlist">>, Value}) ->
     {true, {maygetmemberlist, Value}};
+kv_to_opt({<<"vcard">>, Value}) ->
+    {true, {vcard, Value}};
 kv_to_opt({<<"subject">>, Value}) ->
     {true, {subject, Value}};
 kv_to_opt({<<"subject_author">>, Value}) ->
