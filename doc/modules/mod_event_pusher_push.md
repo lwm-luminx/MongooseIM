@@ -100,6 +100,8 @@ The following condition fields are available:
 | `jingle` | `true`, `false` | Whether the stanza contains an [XEP-0353: Jingle Message Initiation][XEP-0353] `propose` element. |
 | <nobr>`user_status`</nobr> | `"online"`, `"offline"` | Recipient status at routing time; available for `msg` events. |
 | <nobr>`client_state`</nobr> | `"active"`, `"inactive"` | Recipient [XEP-0352: Client State Indication][XEP-0352] state; available for online `msg` events when [`mod_csi`](./mod_csi.md) is enabled. |
+| <nobr>`notification_setting`</nobr> | `"always"`, `"on_mention"`, `"never"`, `"unset"` | The recipient's [XEP-0492: Chat Notification Settings][XEP-0492] setting for the chat (the room, or the sender of a one-to-one message), read from the `<notify/>` element of their [XEP-0402][XEP-0402] bookmark of it in PEP. The setting for the `client`/`phone` identity wins over the one for the `client` category, which wins over the fallback. `"unset"` when there is none, or when [`mod_pubsub`](./mod_pubsub.md) is not enabled. |
+| `mention` | `true`, `false` | Whether the message mentions the recipient: a [XEP-0372][XEP-0372] `mention` reference to their JID, or a [XEP-0461][XEP-0461] reply to one of their messages (in rooms, replies name the occupant JID, so only mention references count). |
 
 #### `modules.mod_event_pusher.push.rules.action`
 * **Syntax:** string, one of `"push"`, `"skip"`
@@ -126,6 +128,22 @@ If the selected content cannot be built from the stanza, the notification is **n
     To receive both types, a client must enable two registrations with different `node` values:
     one using its regular APNs device token and one using its PushKit token and `.voip` topic.
     This filtering does not apply to FCM registrations.
+#### Example with notification settings
+
+Users choose per chat whether to be notified always, only when mentioned, or never:
+
+```toml
+  [[modules.mod_event_pusher.push.rules]]
+    conditions = [{ notification_setting = "never" },
+                  { notification_setting = "on_mention", mention = false }]
+    action = "skip"
+
+  [[modules.mod_event_pusher.push.rules]]
+    conditions = [{ event = "msg", body = "non_empty", user_status = "offline" }]
+    action = "push"
+    content = "message"
+```
+
 #### Example
 
 This example configuration enables the module with the RDBMS backend, and using a virtual pubsub host.
@@ -237,3 +255,7 @@ the defaults are used instead.
 [enabling]: https://xmpp.org/extensions/xep-0357.html#enabling
 [tutorial]: ../tutorials/push-notifications/Push-notifications.md
 [XEP-0357]: https://xmpp.org/extensions/xep-0357.html
+[XEP-0372]: https://xmpp.org/extensions/xep-0372.html
+[XEP-0402]: https://xmpp.org/extensions/xep-0402.html
+[XEP-0461]: https://xmpp.org/extensions/xep-0461.html
+[XEP-0492]: https://xmpp.org/extensions/xep-0492.html

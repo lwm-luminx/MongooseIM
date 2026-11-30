@@ -17,7 +17,9 @@
                            hint => no_store | store,
                            jingle => boolean(),
                            user_status => online | offline,
-                           client_state => active | inactive}.
+                           client_state => active | inactive,
+                           notification_setting => mod_event_pusher_push_notify:setting(),
+                           mention => boolean()}.
 -type conditions() :: [condition_map()].
 -type rule() :: #{conditions := conditions(),
                   action := push | skip,
@@ -79,7 +81,11 @@ condition_config_spec() ->
                        ~"user_status" => #option{type = atom,
                                                   validate = {enum, [online, offline]}},
                        ~"client_state" => #option{type = atom,
-                                                   validate = {enum, [active, inactive]}}},
+                                                   validate = {enum, [active, inactive]}},
+                       ~"notification_setting" =>
+                           #option{type = atom,
+                                   validate = {enum, [always, on_mention, never, unset]}},
+                       ~"mention" => #option{type = boolean}},
              validate = non_empty}.
 
 -spec process_rule(rule()) -> rule().
@@ -138,8 +144,26 @@ check_condition(jingle, Expected, Event) ->
     Packet = packet(Event),
     ProposeEl = exml_query:subelement_with_name_and_ns(Packet, ~"propose", ?JINGLE_MSG_NS),
     Expected =:= (ProposeEl =/= undefined);
+check_condition(notification_setting, Expected, Event) ->
+    Expected =:= mod_event_pusher_push_notify:setting(recipient(Event), chat_jid(Event));
+check_condition(mention, Expected, Event) ->
+    Expected =:= mod_event_pusher_push_notify:is_mention(recipient(Event), packet(Event));
 check_condition(_Condition, _Expected, _Event) ->
     false.
+
+-spec recipient(event()) -> jid:jid().
+recipient(#msg_event{to = To}) -> To;
+recipient(#unack_msg_event{to = To}) -> To.
+
+%% The room of a groupchat message, or the contact of a one-to-one message
+-spec chat_jid(event()) -> jid:jid().
+chat_jid(#msg_event{from = From}) ->
+    jid:to_bare(From);
+chat_jid(#unack_msg_event{packet = Packet}) ->
+    case jid:from_binary(exml_query:attr(Packet, ~"from", ~"")) of
+        error -> jid:make_noprep(~"", ~"", ~"");
+        From -> jid:to_bare(From)
+    end.
 
 -spec packet(event()) -> exml:element().
 packet(#msg_event{packet = Packet}) -> Packet;
