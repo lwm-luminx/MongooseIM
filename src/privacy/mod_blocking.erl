@@ -1,6 +1,8 @@
 -module(mod_blocking).
 
 -xep([{xep, 191}, {version, "1.3"}]).
+%% XEP-0377 reports inside block commands are passed on by the user_reported hook,
+%% see mod_reporting
 
 -behaviour(gen_mod).
 -behaviour(mongoose_module_metrics).
@@ -207,9 +209,30 @@ process_iq_set(Acc, #{from := From, iq := #iq{xmlns = ?NS_BLOCKING, sub_el = Sub
     {Acc1, Res} = process_blocking_iq_set(Type, Acc, LUser, LServer, CurrList, Usrs),
     %% respond / notify
     {Acc2, Res1} = complete_iq_set(blocking_command, Acc1, LUser, LServer, Res),
+    maybe_run_report_hooks(HostType, From, Type, SubEl, Res1),
     {ok, mongoose_acc:set(hook, result, Res1, Acc2)};
 process_iq_set(Acc, _, _) ->
     {ok, Acc}.
+
+%% XEP-0377: items of a successful block command may carry a spam or abuse report
+-spec maybe_run_report_hooks(mongooseim:host_type(), jid:jid(), block | unblock, exml:element(),
+                             {error, term()} | {result, term(), term()}) -> ok.
+maybe_run_report_hooks(HostType, From, block, SubEl, {result, _, _}) ->
+    lists:foreach(fun(Item) -> maybe_run_report_hook(HostType, From, Item) end,
+                  exml_query:subelements(SubEl, <<"item">>));
+maybe_run_report_hooks(_HostType, _From, _Type, _SubEl, _Res) ->
+    ok.
+
+-spec maybe_run_report_hook(mongooseim:host_type(), jid:jid(), exml:element()) -> ok.
+maybe_run_report_hook(HostType, From, Item) ->
+    Report = exml_query:subelement_with_ns(Item, ?NS_REPORTING),
+    Reported = jid:from_binary(exml_query:attr(Item, <<"jid">>, <<>>)),
+    case {Report, Reported} of
+        {#xmlel{name = <<"report">>}, #jid{}} ->
+            mongoose_hooks:user_reported(HostType, From, Reported, Report);
+        _ ->
+            ok
+    end.
 
 parse_command_type(<<"block">>) -> block;
 parse_command_type(<<"unblock">>) -> unblock.

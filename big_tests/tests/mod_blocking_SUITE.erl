@@ -24,6 +24,9 @@
 
 -import(config_parser_helper, [mod_config_with_auto_backend/1]).
 
+-define(NS_REPORTING, <<"urn:xmpp:reporting:1">>).
+-define(NS_USER_REPORT, <<"urn:xmpp:mongooseim:reporting:0">>).
+
 %%--------------------------------------------------------------------
 %% Suite configuration
 %%--------------------------------------------------------------------
@@ -37,7 +40,8 @@ all() ->
         {group, pushes},
         {group, notify},
         {group, muc},
-        {group, muc_light}
+        {group, muc_light},
+        {group, reporting}
     ].
 
 groups() ->
@@ -49,7 +53,8 @@ groups() ->
          {pushes, [parallel], push_test_cases()},
          {notify, [parallel], notify_test_cases()},
          {muc, [parallel], muc_test_cases()},
-         {muc_light, [parallel], muc_light_test_cases()}
+         {muc_light, [parallel], muc_light_test_cases()},
+         {reporting, [sequence], reporting_test_cases()}
     ].
 
 manage_test_cases() ->
@@ -100,6 +105,11 @@ muc_test_cases() ->
 muc_light_test_cases() ->
     [messages_from_blocked_user_dont_arrive_muc_light].
 
+reporting_test_cases() ->
+    [reporting_is_advertised,
+     report_reaches_recipients,
+     block_without_report_is_not_forwarded].
+
 suite() ->
     escalus:suite().
 
@@ -132,6 +142,14 @@ init_per_group(muc_light, Config0) ->
     MucLightConfig = config_parser_helper:mod_config(mod_muc_light, #{backend => Backend}),
     dynamic_modules:ensure_modules(HostType, [{mod_muc_light, MucLightConfig}]),
     init_per_group(generic, Config1);
+init_per_group(reporting, Config0) ->
+    HostType = domain_helper:host_type(),
+    Config1 = dynamic_modules:save_modules(HostType, Config0),
+    Config2 = escalus:create_users(Config1, escalus:get_users([alice, bob, mike])),
+    Moderator = escalus_users:get_jid(Config2, mike),
+    ModConfig = config_parser_helper:mod_config(mod_reporting, #{recipients => [Moderator]}),
+    dynamic_modules:ensure_modules(HostType, [{mod_reporting, ModConfig}]),
+    Config2;
 init_per_group(_GroupName, Config) ->
     escalus_fresh:create_users(Config, escalus:get_users([alice, bob, kate, mike, john])).
 
@@ -141,6 +159,10 @@ end_per_group(muc, Config) ->
     Config;
 end_per_group(muc_light, Config) ->
     muc_light_helper:clear_db(domain_helper:host_type()),
+    dynamic_modules:restore_modules(Config),
+    Config;
+end_per_group(reporting, Config) ->
+    escalus:delete_users(Config, escalus:get_users([alice, bob, mike])),
     dynamic_modules:restore_modules(Config),
     Config;
 end_per_group(_GroupName, Config) ->
@@ -168,6 +190,65 @@ discovering_support(Config) ->
             escalus:assert(has_feature, [?NS_BLOCKING], Result)
         end).
 
+
+%% XEP-0377
+
+reporting_is_advertised(Config) ->
+    escalus:story(
+        Config, [{alice, 1}],
+        fun(Alice) ->
+            Server = escalus_client:server(Alice),
+            escalus_client:send(Alice, escalus_stanza:disco_info(Server)),
+            Result = escalus_client:wait_for_stanza(Alice),
+            escalus:assert(has_feature, [?NS_REPORTING], Result)
+        end).
+
+report_reaches_recipients(Config) ->
+    escalus:story(
+        Config, [{alice, 1}, {bob, 1}, {mike, 1}],
+        fun(Alice, Bob, Mike) ->
+            BobJID = escalus_utils:jid_to_lower(escalus_client:short_jid(Bob)),
+            StanzaId = #xmlel{name = <<"stanza-id">>,
+                              attrs = #{<<"xmlns">> => <<"urn:xmpp:sid:0">>,
+                                        <<"by">> => escalus_client:short_jid(Alice),
+                                        <<"id">> => <<"28482-98726-73623">>}},
+            Text = #xmlel{name = <<"text">>, attrs = #{<<"xml:lang">> => <<"en">>},
+                          children = [#xmlcdata{content = <<"Selling fake tickets">>}]},
+            Extra = #xmlel{name = <<"secret">>, attrs = #{<<"xmlns">> => <<"urn:example">>}},
+            Report = #xmlel{name = <<"report">>,
+                            attrs = #{<<"xmlns">> => ?NS_REPORTING,
+                                      <<"reason">> => <<"urn:xmpp:reporting:abuse">>},
+                            children = [StanzaId, Text, Extra]},
+            Item = (item_el(BobJID))#xmlel{children = [Report]},
+            escalus_client:send(Alice, set_iq(#xmlel{name = <<"block">>,
+                                                     attrs = #{<<"xmlns">> => ?NS_BLOCKING},
+                                                     children = [Item]})),
+            CheckPush = fun(E) -> is_xep191_push(<<"block">>, [BobJID], E) end,
+            escalus:assert_many([is_iq_result, CheckPush], escalus:wait_for_stanzas(Alice, 2)),
+
+            Msg = escalus:wait_for_stanza(Mike),
+            escalus:assert(is_message, Msg),
+            escalus:assert(is_stanza_from, [escalus_client:server(Alice)], Msg),
+            UserReport = exml_query:subelement_with_ns(Msg, ?NS_USER_REPORT),
+            ?assertEqual(escalus_utils:jid_to_lower(escalus_client:short_jid(Alice)),
+                         exml_query:attr(UserReport, <<"reporter">>)),
+            ?assertEqual(BobJID, exml_query:attr(UserReport, <<"reported">>)),
+            Forwarded = exml_query:subelement_with_ns(UserReport, ?NS_REPORTING),
+            ?assertEqual(<<"urn:xmpp:reporting:abuse">>, exml_query:attr(Forwarded, <<"reason">>)),
+            ?assertEqual(exml:to_binary([StanzaId, Text]), exml:to_binary(Forwarded#xmlel.children)),
+
+            user_unblocks(Alice, Bob)
+        end).
+
+block_without_report_is_not_forwarded(Config) ->
+    escalus:story(
+        Config, [{alice, 1}, {bob, 1}, {mike, 1}],
+        fun(Alice, Bob, Mike) ->
+            user_blocks(Alice, [Bob]),
+            ct:sleep(500),
+            escalus_assert:has_no_stanzas(Mike),
+            user_unblocks(Alice, Bob)
+        end).
 
 get_block_list(Config) ->
     escalus:fresh_story(

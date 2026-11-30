@@ -17,6 +17,9 @@ If the user has other online resources which use privacy lists it may result in 
 
 Similar to privacy lists, a blocked contact sees the user as offline no matter what their real status is.
 
+A block command can also carry [XEP-0377: Spam Reporting](https://xmpp.org/extensions/xep-0377.html) reports.
+To pass them on to moderators, enable [`mod_reporting`](./mod_reporting.md) as well.
+
 If the contact being blocked is subscribed to the user's presence, they receive an "unavailable" presence; when unblocked, they receive the current status of the user.
 
 The user can be blocked in the context of groupchat by using `domain/resource` format of the jid, see [JID Matching](https://xmpp.org/extensions/xep-0191.html#matching).
