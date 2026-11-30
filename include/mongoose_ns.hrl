@@ -41,6 +41,7 @@
 -define(NS_MUC_ADMIN,           <<"http://jabber.org/protocol/muc#admin">>).
 -define(NS_MUC_OWNER,           <<"http://jabber.org/protocol/muc#owner">>).
 -define(NS_MUC_UNIQUE,          <<"http://jabber.org/protocol/muc#unique">>).
+-define(NS_MUC_SELF_PING_OPT, <<"http://jabber.org/protocol/muc#self-ping-optimization">>).
 -define(NS_MUC_REQUEST,         <<"http://jabber.org/protocol/muc#request">>).
 -define(NS_MUC_CONFIG,          <<"http://jabber.org/protocol/muc#roomconfig">>).
 -define(NS_MUC_STABLE_ID,       <<"http://jabber.org/protocol/muc#stable_id">>).

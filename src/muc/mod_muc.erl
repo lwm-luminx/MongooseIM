@@ -27,6 +27,7 @@
 -author('alexey@process-one.net').
 -xep([{xep, 45}, {version, "1.34.5"}]).
 -xep([{xep, 249}, {version, "1.2"}]).
+-xep([{xep, 410}, {version, "1.1.0"}]).
 -behaviour(gen_server).
 -behaviour(gen_mod).
 -behaviour(mongoose_packet_handler).
@@ -930,7 +931,8 @@ identity() ->
       name => <<"Chatrooms">>}.
 
 features() ->
-    [?NS_DISCO_INFO, ?NS_DISCO_ITEMS, ?NS_MUC, ?NS_MUC_UNIQUE, ?NS_REGISTER, ?NS_RSM, ?NS_VCARD, ?NS_CONFERENCE].
+    [?NS_DISCO_INFO, ?NS_DISCO_ITEMS, ?NS_MUC, ?NS_MUC_UNIQUE, ?NS_REGISTER, ?NS_RSM, ?NS_VCARD, ?NS_CONFERENCE,
+     ?NS_MUC_SELF_PING_OPT].
 
 %% Disco for rooms
 -spec iq_disco_items(muc_host(), jid:jid(), Rsm :: none | jlib:rsm_in()) -> any().
