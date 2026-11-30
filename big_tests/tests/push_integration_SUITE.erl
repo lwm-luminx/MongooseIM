@@ -64,10 +64,15 @@ groups() ->
          {pubsub_ful, [], basic_groups()},
          {pubsub_ful_with_rules, [], basic_groups() ++ rule_groups()},
          {pubsub_less, [], basic_groups() ++ async_cases()},
-         {pubsub_less_with_rules, [], basic_groups() ++ rule_groups() ++ async_cases()},
+         {pubsub_less_with_rules, [], basic_groups() ++ rule_groups() ++ async_cases()
+                                      ++ [{group, notification_settings}]},
          {content_build_failure, [], [missing_message_content_is_not_pushed,
                                       missing_jingle_element_is_not_pushed,
                                       invalid_jingle_element_is_not_pushed]},
+         {notification_settings, [], [chat_without_setting_is_pushed,
+                                      muted_chat_is_not_pushed,
+                                      mention_only_chat_pushes_only_mentions,
+                                      mention_only_chat_pushes_replies]},
          {type_condition, [], [only_chat_messages_are_pushed,
                                only_unacknowledged_chat_messages_are_pushed]},
          {integration_with_sm_and_offline_storage,[],
@@ -774,6 +779,79 @@ assert_content_build_failure(Config, MessageFun, ExpectedReason) ->
                 logger_ct_backend:stop_capture()
             end
         end).
+
+%%--------------------------------------------------------------------
+%% GROUP notification_settings (XEP-0492)
+%%--------------------------------------------------------------------
+
+chat_without_setting_is_pushed(Config) ->
+    escalus:fresh_story(
+        Config, [{bob, 1}, {alice, 1}, {kate, 1}],
+        fun(Bob, Alice, Kate) ->
+            %% Bob mutes Kate, which must not affect his chat with Alice
+            set_notification_setting(Bob, Kate, ~"never"),
+            #{device_token := DeviceToken} =
+                enable_push_and_become_unavailable(Bob, ~"fcm", [], Config),
+            escalus:send(Alice, escalus_stanza:chat_to(Bob, ~"Hi Bob")),
+            verify_notification(DeviceToken, ~"fcm", [], bare_jid(Alice), ~"Hi Bob")
+        end).
+
+muted_chat_is_not_pushed(Config) ->
+    escalus:fresh_story(
+        Config, [{bob, 1}, {alice, 1}],
+        fun(Bob, Alice) ->
+            set_notification_setting(Bob, Alice, ~"never"),
+            #{device_token := DeviceToken} =
+                enable_push_and_become_unavailable(Bob, ~"fcm", [], Config),
+            escalus:send(Alice, escalus_stanza:chat_to(Bob, ~"Muted message")),
+            ?assertExit({test_case_failed, _}, wait_for_push_request(DeviceToken, 1000))
+        end).
+
+mention_only_chat_pushes_only_mentions(Config) ->
+    escalus:fresh_story(
+        Config, [{bob, 1}, {alice, 1}],
+        fun(Bob, Alice) ->
+            set_notification_setting(Bob, Alice, ~"on-mention"),
+            #{device_token := DeviceToken} =
+                enable_push_and_become_unavailable(Bob, ~"fcm", [], Config),
+            escalus:send(Alice, escalus_stanza:chat_to(Bob, ~"No mention here")),
+            ?assertExit({test_case_failed, _}, wait_for_push_request(DeviceToken, 1000)),
+            Mention = #xmlel{name = ~"reference",
+                             attrs = #{~"xmlns" => ~"urn:xmpp:reference:0",
+                                       ~"type" => ~"mention",
+                                       ~"uri" => <<"xmpp:", (bare_jid(Bob))/binary>>}},
+            escalus:send(Alice, add_child(escalus_stanza:chat_to(Bob, ~"Hey Bob"), Mention)),
+            verify_notification(DeviceToken, ~"fcm", [], bare_jid(Alice), ~"Hey Bob")
+        end).
+
+mention_only_chat_pushes_replies(Config) ->
+    escalus:fresh_story(
+        Config, [{bob, 1}, {alice, 1}],
+        fun(Bob, Alice) ->
+            set_notification_setting(Bob, Alice, ~"on-mention"),
+            #{device_token := DeviceToken} =
+                enable_push_and_become_unavailable(Bob, ~"fcm", [], Config),
+            Reply = #xmlel{name = ~"reply",
+                           attrs = #{~"xmlns" => ~"urn:xmpp:reply:0",
+                                     ~"to" => bare_jid(Bob),
+                                     ~"id" => ~"bobs-message"}},
+            escalus:send(Alice, add_child(escalus_stanza:chat_to(Bob, ~"Replying"), Reply)),
+            verify_notification(DeviceToken, ~"fcm", [], bare_jid(Alice), ~"Replying")
+        end).
+
+%% Stores the XEP-0492 setting in User's XEP-0402 bookmark of the chat with Contact
+set_notification_setting(User, Contact, Setting) ->
+    Notify = #xmlel{name = ~"notify",
+                    attrs = #{~"xmlns" => ~"urn:xmpp:notification-settings:1"},
+                    children = [#xmlel{name = Setting}]},
+    Conference = #xmlel{name = ~"conference",
+                        attrs = #{~"xmlns" => ~"urn:xmpp:bookmarks:1"},
+                        children = [#xmlel{name = ~"extensions", children = [Notify]}]},
+    Node = {escalus_utils:jid_to_lower(escalus_utils:get_short_jid(User)), ~"urn:xmpp:bookmarks:1"},
+    pubsub_tools:publish(User, bare_jid(Contact), Node, [{with_payload, Conference}]).
+
+add_child(#xmlel{children = Children} = El, Child) ->
+    El#xmlel{children = Children ++ [Child]}.
 
 only_chat_messages_are_pushed(Config) ->
     escalus:fresh_story(
@@ -1484,6 +1562,8 @@ extra_modules(groupchat_notifications_with_inbox) ->
     [{mod_inbox, inbox_opts()}, {mod_muc_light, muc_light_opts()}];
 extra_modules(muclight_msg_notifications) ->
     [{mod_muc_light, muc_light_opts()}];
+extra_modules(notification_settings) ->
+    [{mod_pubsub, mod_config(mod_pubsub, #{})}];
 extra_modules(type_condition) ->
     MemBackend = ct_helper:get_internal_database(),
     [{mod_muc_light, muc_light_opts()},
@@ -1587,6 +1667,12 @@ push_rules(content_build_failure) ->
      #{conditions => [#{event => msg, body => non_empty}],
        action => push,
        content => jingle}];
+push_rules(notification_settings) ->
+    [#{conditions => [#{notification_setting => never}], action => skip},
+     #{conditions => [#{notification_setting => on_mention, mention => false}], action => skip},
+     #{conditions => [#{event => msg, body => non_empty, user_status => offline}],
+       action => push,
+       content => message}];
 push_rules(type_condition) ->
     [#{conditions => [#{event => msg, type => chat, user_status => offline},
                       #{event => unack_msg, type => chat}],

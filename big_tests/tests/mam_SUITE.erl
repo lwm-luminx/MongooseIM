@@ -315,6 +315,7 @@ mam_cases() ->
      easy_archive_request,
      easy_archive_request_old_xmlel_format,
      easy_archive_request_for_the_receiver,
+     reactions_are_archived,
      message_sent_to_yourself,
      range_archive_request,
      range_archive_request_not_empty,
@@ -394,6 +395,7 @@ muc_cases() ->
 muc_cases_with_room() ->
     [muc_archive_is_instrumented,
      muc_archive_request,
+     muc_reactions_are_archived,
      muc_multiple_devices,
      muc_protected_message,
      muc_deny_protected_room_access,
@@ -3419,6 +3421,69 @@ muc_metadata_archive_request_one_message(Config) ->
         ok
     end,
     escalus:story(Config, [{alice, 1}, {bob, 1}], F).
+
+%% XEP-0444: a reaction has no body, but is archived so that history shows it
+reactions_are_archived(Config) ->
+    P = ?config(props, Config),
+    F = fun(Alice, Bob) ->
+            MessageID = escalus_stanza:id(),
+            escalus:send(Alice, escalus_stanza:set_id(escalus_stanza:chat_to(Bob, <<"Hello, Bob!">>),
+                                                      MessageID)),
+            escalus:wait_for_stanza(Bob),
+            escalus:send(Bob, reaction_to(escalus_stanza:chat_to(Alice, <<>>),
+                                          MessageID, [<<"\x{1F44D}"/utf8>>])),
+            escalus:assert(is_message, escalus:wait_for_stanza(Alice)),
+
+            maybe_wait_for_archive(Config),
+            escalus:send(Alice, stanza_archive_request(P, <<"q1">>)),
+            [_Msg, Reaction] = respond_messages(assert_respond_size(2, wait_archive_respond(Alice))),
+            ?assertEqual([<<"\x{1F44D}"/utf8>>], archived_reactions(MessageID, Reaction))
+        end,
+    escalus:fresh_story(Config, [{alice, 1}, {bob, 1}], F).
+
+muc_reactions_are_archived(Config) ->
+    P = ?config(props, Config),
+    F = fun(Alice, Bob) ->
+        Room = ?config(room, Config),
+        RoomAddr = room_address(Room),
+        escalus:send(Alice, stanza_muc_enter_room(Room, nick(Alice))),
+        escalus:send(Bob, stanza_muc_enter_room(Room, nick(Bob))),
+        escalus:wait_for_stanzas(Bob, 3),
+        escalus:wait_for_stanzas(Alice, 3),
+
+        escalus:send(Alice, escalus_stanza:groupchat_to(RoomAddr, <<"Hi, Bob!">>)),
+        escalus:wait_for_stanza(Alice),
+        BobMsg = escalus:wait_for_stanza(Bob),
+        %% In a room, reactions refer to the message's stanza ID (XEP-0444, section 3.2)
+        StanzaID = exml_query:path(BobMsg, [{element, <<"stanza-id">>}, {attr, <<"id">>}]),
+        escalus:send(Bob, reaction_to(escalus_stanza:groupchat_to(RoomAddr, <<>>),
+                                      StanzaID, [<<"\x{2764}"/utf8>>])),
+        escalus:wait_for_stanza(Alice),
+        escalus:wait_for_stanza(Bob),
+
+        maybe_wait_for_archive(Config),
+        escalus:send(Bob, stanza_to_room(stanza_archive_request(P, <<"q1">>), Room)),
+        [_Msg, Reaction] = respond_messages(assert_respond_size(2, wait_archive_respond(Bob))),
+        ?assertEqual([<<"\x{2764}"/utf8>>], archived_reactions(StanzaID, Reaction))
+        end,
+    escalus:story(Config, [{alice, 1}, {bob, 1}], F).
+
+reaction_to(#xmlel{children = Children} = Message, MessageID, Emojis) ->
+    Reactions = #xmlel{name = <<"reactions">>,
+                       attrs = #{<<"xmlns">> => <<"urn:xmpp:reactions:0">>, <<"id">> => MessageID},
+                       children = [#xmlel{name = <<"reaction">>, children = [#xmlcdata{content = E}]}
+                                   || E <- Emojis]},
+    Message#xmlel{children = [C || C = #xmlel{name = N} <- Children, N =/= <<"body">>]
+                             ++ [Reactions, #xmlel{name = <<"store">>,
+                                                   attrs = #{<<"xmlns">> => <<"urn:xmpp:hints">>}}]}.
+
+archived_reactions(MessageID, ArchivedMessage) ->
+    Reactions = exml_query:path(ArchivedMessage, [{element, <<"result">>}, {element, <<"forwarded">>},
+                                                  {element, <<"message">>},
+                                                  {element_with_ns, <<"reactions">>,
+                                                   <<"urn:xmpp:reactions:0">>}]),
+    ?assertEqual(MessageID, exml_query:attr(Reactions, <<"id">>)),
+    exml_query:paths(Reactions, [{element, <<"reaction">>}, cdata]).
 
 archive_chat_markers(Config) ->
     P = ?config(props, Config),
