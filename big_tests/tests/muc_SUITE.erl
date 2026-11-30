@@ -234,10 +234,12 @@ groups() ->
                                  message_retention_is_set_with_config_form,
                                  message_retention_hides_expired_history,
                                  message_retention_is_in_room_info,
+                                 message_retention_survives_room_restart,
                                  room_vcard_is_empty_by_default,
                                  owner_sets_room_avatar,
                                  non_owner_cannot_set_room_vcard,
                                  too_large_room_vcard_is_rejected,
+                                 room_avatar_survives_room_restart,
                                  muc_user_enter,
                                  enter_non_anonymous_room,
                                  deny_access_to_password_protected_room,
@@ -2532,6 +2534,19 @@ message_retention_is_set_with_config_form(ConfigIn) ->
         escalus:assert(is_error, [<<"modify">>, <<"bad-request">>], escalus:wait_for_stanza(Alice))
     end).
 
+%% The retention is stored with the room, so a room restored from the database keeps it
+message_retention_survives_room_restart(ConfigIn) ->
+    story_with_room(ConfigIn, [{persistent, true}], [{alice, 1}], fun(Config, Alice) ->
+        Room = ?config(room, Config),
+        Field = #{var => ?MESSAGE_RETENTION_VAR, values => [<<"3600">>], type => <<"text-single">>},
+        escalus:send(Alice, stanza_configuration_form(Room, [Field])),
+        escalus:assert(is_iq_result, escalus:wait_for_stanza(Alice)),
+        stop_room(Room),
+        escalus:send(Alice, stanza_configuration_form_request(Room)),
+        Form = escalus:wait_for_stanza(Alice),
+        ?assertEqual(<<"3600">>, form_field_value(?MESSAGE_RETENTION_VAR, Form))
+    end).
+
 %% Messages older than the retention are not sent as history to a new occupant
 message_retention_hides_expired_history(ConfigIn) ->
     UserSpecs = [{alice, 1}, {bob, 1}, {kate, 1}],
@@ -2591,6 +2606,22 @@ owner_sets_room_avatar(ConfigIn) ->
         Presence2 = escalus:wait_for_stanza(Bob),
         ?assertEqual(undefined, exml_query:path(Presence2, [{element, <<"x">>}, {element, <<"photo">>},
                                                             cdata]))
+    end).
+
+%% The vCard is stored with the room, so a room restored from the database keeps its avatar
+room_avatar_survives_room_restart(ConfigIn) ->
+    story_with_room(ConfigIn, [{persistent, true}], [{alice, 1}, {bob, 1}], fun(Config, Alice, Bob) ->
+        Room = ?config(room, Config),
+        Photo = <<"still not a PNG">>,
+        escalus:send_iq_and_wait_for_result(Alice, stanza_room_vcard_set(Room, room_vcard(Photo))),
+        stop_room(Room),
+        Result = escalus:send_iq_and_wait_for_result(Bob, stanza_room_vcard_get(Room)),
+        ?assertEqual(base64:encode(Photo),
+                     exml_query:path(Result, [{element, <<"vCard">>}, {element, <<"PHOTO">>},
+                                              {element, <<"BINVAL">>}, cdata])),
+        escalus:send(Bob, escalus_stanza:disco_info(room_address(Room))),
+        ?assertEqual(binary:encode_hex(crypto:hash(sha, Photo), lowercase),
+                     form_field_value(<<"muc#roominfo_avatarhash">>, escalus:wait_for_stanza(Bob)))
     end).
 
 non_owner_cannot_set_room_vcard(ConfigIn) ->
