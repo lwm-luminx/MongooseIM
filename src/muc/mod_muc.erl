@@ -322,6 +322,8 @@ default_room_config_spec() ->
                                             validate = positive},
                  <<"maygetmemberlist">> => #list{items = #option{type = atom,
                                                                  validate = non_empty}},
+                 <<"message_retention">> => #option{type = integer,
+                                                    validate = non_negative},
                  <<"affiliations">> => #list{items = default_room_affiliations_spec()},
                  <<"subject">> => #option{type = binary},
                  <<"subject_author">> => #option{type = binary}
@@ -351,6 +353,7 @@ default_room_opts() ->
       <<"anonymous">> => X#config.anonymous,
       <<"max_users">> => X#config.max_users,
       <<"maygetmemberlist">> => X#config.maygetmemberlist,
+      <<"message_retention">> => X#config.message_retention,
       <<"affiliations">> => [],
       <<"subject">> => <<>>,
       <<"subject_author">> => <<>>}.

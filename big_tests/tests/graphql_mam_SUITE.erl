@@ -80,7 +80,8 @@ domain_admin_mam_tests() ->
      domain_admin_delete_old_messages_no_permission].
 
 removed_users_tests() ->
-    [removed_user_room_messages_are_deleted,
+    [room_message_retention_deletes_expired_messages,
+     removed_user_room_messages_are_deleted,
      removed_user_buffered_room_messages_are_deleted,
      purged_anonymous_user_room_messages_are_deleted].
 
@@ -203,6 +204,28 @@ delete_all_user_room_messages_story(Config, Alice, Bob) ->
     Res = delete_user_room_messages(escalus_client:short_jid(Alice), null, Config),
     ?assertEqual(3, get_ok_value(?USER_ROOM_DELETE_PATH, Res)),
     ?assertEqual(3, room_archive_size(Room)).
+
+%% Setting a room's message retention deletes the archived messages that are already too old
+room_message_retention_deletes_expired_messages(Config) ->
+    escalus:fresh_story_with_config(Config, [{alice, 1}],
+                                    fun room_message_retention_deletes_expired_messages_story/2).
+
+room_message_retention_deletes_expired_messages_story(_Config, Alice) ->
+    Room = fresh_room_name(),
+    AliceJID = mongoose_helper:make_jid(escalus_client:username(Alice),
+                                        escalus_client:server(Alice), <<>>),
+    muc_helper:create_instant_room(Room, AliceJID, <<"alice">>, [{persistent, true}]),
+    put_room_msgs(Room),
+    ?assertEqual(3, room_archive_size(Room)),
+    Field = #{var => <<"muc#roomconfig_message_retention">>, values => [<<"86400">>],
+              type => <<"text-single">>},
+    Form = form_helper:form(#{fields => [Field],
+                              ns => <<"http://jabber.org/protocol/muc#roomconfig">>}),
+    escalus:send_iq_and_wait_for_result(
+      Alice, escalus_stanza:to(escalus_stanza:iq_set(<<"http://jabber.org/protocol/muc#owner">>, [Form]),
+                                    room_jid(Room))),
+    ?assertEqual(0, room_archive_size(Room)),
+    muc_helper:destroy_room(muc_helper:muc_host(), Room).
 
 removed_user_room_messages_are_deleted(Config) ->
     escalus:fresh_story_with_config(Config, [{alice, 1}, {bob, 1}],
