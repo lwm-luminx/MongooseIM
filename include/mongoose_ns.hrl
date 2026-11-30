@@ -71,6 +71,7 @@
 -define(NS_RECEIPTS,            <<"urn:xmpp:receipts">>).
 
 -define(NS_HINTS,               <<"urn:xmpp:hints">>).
+-define(NS_REPORTING,           <<"urn:xmpp:reporting:1">>).
 -define(NS_CC_RULES,            <<"urn:xmpp:carbons:rules:0">>).
 -define(NS_CC_2,                <<"urn:xmpp:carbons:2">>).
 -define(NS_CC_1,                <<"urn:xmpp:carbons:1">>).

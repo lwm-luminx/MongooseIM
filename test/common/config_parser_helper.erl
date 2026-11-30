@@ -1004,6 +1004,8 @@ default_mod_config(mod_stream_management) ->
       ack_freq => 1,
       resume_timeout => 600,
       stale_h => default_config([modules, mod_stream_management, stale_h])};
+default_mod_config(mod_reporting) ->
+    #{recipients => []};
 default_mod_config(mod_time) ->
     #{iqdisc => one_queue};
 default_mod_config(mod_vcard) ->

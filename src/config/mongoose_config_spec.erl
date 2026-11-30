@@ -759,6 +759,7 @@ configurable_modules() ->
      mod_pubsub_old,
      mod_push_service_mongoosepush,
      mod_register,
+     mod_reporting,
      mod_roster,
      mod_shared_roster_ldap,
      mod_smart_markers,

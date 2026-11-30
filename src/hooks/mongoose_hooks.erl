@@ -56,6 +56,7 @@
          privacy_get_user_list/2,
          privacy_iq_get/6,
          privacy_iq_set/5,
+         user_reported/4,
          privacy_updated_list/3]).
 
 -export([offline_groupchat_message/4,
@@ -618,6 +619,17 @@ privacy_iq_set(HostType, Acc, From, To, IQ) ->
 privacy_updated_list(HostType, OldList, NewList) ->
     Params = #{old_list => OldList, new_list => NewList},
     run_hook_for_host_type(privacy_updated_list, HostType, false, Params).
+
+%% @doc Triggered when a user attaches a XEP-0377 report to a block command
+-spec user_reported(HostType, Reporter, Reported, Report) -> Result when
+    HostType :: mongooseim:host_type(),
+    Reporter :: jid:jid(),
+    Reported :: jid:jid(),
+    Report :: exml:element(),
+    Result :: ok.
+user_reported(HostType, Reporter, Reported, Report) ->
+    Params = #{reporter => Reporter, reported => Reported, report => Report},
+    run_hook_for_host_type(user_reported, HostType, ok, Params).
 
 %% Session management related hooks
 

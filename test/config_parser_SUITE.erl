@@ -222,6 +222,7 @@ groups() ->
                             mod_pubsub_old_default_node_config,
                             mod_push_service_mongoosepush,
                             mod_register,
+                            mod_reporting,
                             mod_roster,
                             mod_shared_roster_ldap,
                             mod_sic,
@@ -2911,6 +2912,16 @@ mod_stream_management_stale_h(_Config) ->
     ?errh(T(#{<<"enabled">> => <<"true">>})),
     ?errh(T(#{<<"repeat_after">> => -1})),
     ?errh(T(#{<<"geriatric">> => <<"one">>})).
+
+mod_reporting(_Config) ->
+    check_module_defaults(mod_reporting),
+    T = fun(Opts) -> #{<<"modules">> => #{<<"mod_reporting">> => Opts}} end,
+    P = [modules, mod_reporting],
+    ?cfgh(P ++ [recipients], [<<"moderation@localhost">>, <<"bridge.localhost">>],
+          T(#{<<"recipients">> => [<<"moderation@localhost">>, <<"bridge.localhost">>]})),
+    ?errh(T(#{<<"recipients">> => [<<"@@">>]})),
+    ?errh(T(#{<<"recipients">> => [<<"a@localhost">>, <<"a@localhost">>]})),
+    ?errh(T(#{<<"recipients">> => <<"a@localhost">>})).
 
 mod_time(_Config) ->
     check_iqdisc(mod_time),
