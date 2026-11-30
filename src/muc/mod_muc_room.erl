@@ -696,6 +696,12 @@ normal_state({route, From, ToNick, _Acc, #xmlel{name = <<"iq">>} = Packet}, Stat
         true ->
             reply_to_self_ping(From, ToNick, Packet, StateData),
             next_normal_state(StateData);
+        not_joined ->
+            %% XEP-0410: tell a client that is no longer joined that it has to rejoin
+            Err = jlib:make_error_reply(Packet, mongoose_xmpp_errors:not_acceptable_cancel()),
+            OccupantJID = jid:replace_resource(StateData#state.jid, ToNick),
+            mongoose_router:route(mongoose_acc:new(OccupantJID, From, Err, ?LOCATION)),
+            next_normal_state(StateData);
         false ->
             route_iq_to_nick(From, ToNick, Packet, StateData)
     end;
@@ -714,13 +720,15 @@ normal_state(_Event, StateData) ->
 
 %% XEP-0410: answer an occupant's ping to its own occupant JID on its behalf,
 %% so that the client learns it is still joined without a round trip to itself.
--spec is_self_ping(jid:jid(), mod_muc:nick(), exml:element(), state()) -> boolean().
+-spec is_self_ping(jid:jid(), mod_muc:nick(), exml:element(), state()) ->
+          boolean() | not_joined.
 is_self_ping(From, ToNick, Packet, StateData) ->
     case jlib:iq_query_info(Packet) of
         #iq{type = get, xmlns = ?NS_PING} ->
             case maps:find(jid:to_lower(From), StateData#state.users) of
                 {ok, #user{nick = ToNick}} -> true;
-                _ -> false
+                {ok, #user{}} -> false;
+                error -> not_joined
             end;
         _ ->
             false

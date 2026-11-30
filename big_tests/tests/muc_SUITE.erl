@@ -112,6 +112,7 @@ all() -> [
           {group, admin_membersonly},
           {group, occupant},
           {group, occupant_no_parallel},
+          {group, room_vcard_limit},
           {group, owner},
           {group, owner_no_parallel},
           {group, room_management},
@@ -128,6 +129,7 @@ all() -> [
 
 groups() ->
     [
+         {room_vcard_limit, [], [too_large_room_vcard_is_rejected]},
          {occupant_id, [parallel], [occupant_id_is_advertised,
                                     occupant_id_in_presences_and_messages,
                                     occupant_id_is_stable_and_unique,
@@ -238,7 +240,6 @@ groups() ->
                                  room_vcard_is_empty_by_default,
                                  owner_sets_room_avatar,
                                  non_owner_cannot_set_room_vcard,
-                                 too_large_room_vcard_is_rejected,
                                  room_avatar_survives_room_restart,
                                  muc_user_enter,
                                  enter_non_anonymous_room,
@@ -455,6 +456,11 @@ init_per_group(G, Config) when G =:= http_auth_no_server;
     muc_helper:load_muc(host_type(), #{http_auth_pool => muc_http_auth_test,
                                        default_room => #{password_protected => true}}),
     ConfigWithModules;
+init_per_group(room_vcard_limit, Config) ->
+    %% Below the c2s max_stanza_size, so that the room gets to reject the vCard
+    ConfigWithModules = dynamic_modules:save_modules(host_type(), Config),
+    muc_helper:load_muc(host_type(), #{max_room_vcard_size => 1024}),
+    ConfigWithModules;
 init_per_group(occupant_id, Config) ->
     ConfigWithModules = dynamic_modules:save_modules(host_type(), Config),
     muc_helper:load_muc(host_type(), #{occupant_id => true}),
@@ -519,7 +525,8 @@ end_per_group(G, Config) when G =:= http_auth_no_server;
     end,
     ejabberd_node_utils:call_fun(mongoose_wpool, stop, [http, global, muc_http_auth_test]),
     dynamic_modules:restore_modules(Config);
-end_per_group(G, Config) when G =:= occupant_id; G =:= occupant_id_disabled ->
+end_per_group(G, Config) when G =:= occupant_id; G =:= occupant_id_disabled;
+                               G =:= room_vcard_limit ->
     dynamic_modules:restore_modules(Config);
 end_per_group(hibernation, Config) ->
     dynamic_modules:restore_modules(Config);
@@ -2599,13 +2606,13 @@ owner_sets_room_avatar(ConfigIn) ->
         escalus:send(Bob, escalus_stanza:disco_info(room_address(Room))),
         Info = escalus:wait_for_stanza(Bob),
         ?assertEqual(Hash, form_field_value(<<"muc#roominfo_avatarhash">>, Info)),
-        %% Removing the photo is announced with an empty hash
+        %% Removing the photo is announced with an empty photo element (XEP-0153)
         escalus:send_iq_and_wait_for_result(
           Alice, stanza_room_vcard_set(Room, #xmlel{name = <<"vCard">>,
                                                     attrs = #{<<"xmlns">> => <<"vcard-temp">>}})),
         Presence2 = escalus:wait_for_stanza(Bob),
-        ?assertEqual(undefined, exml_query:path(Presence2, [{element, <<"x">>}, {element, <<"photo">>},
-                                                            cdata]))
+        ?assertEqual(<<>>, exml_query:path(Presence2, [{element, <<"x">>}, {element, <<"photo">>},
+                                                       cdata]))
     end).
 
 %% The vCard is stored with the room, so a room restored from the database keeps its avatar
@@ -2632,9 +2639,9 @@ non_owner_cannot_set_room_vcard(ConfigIn) ->
 
 too_large_room_vcard_is_rejected(ConfigIn) ->
     story_with_room(ConfigIn, [], [{alice, 1}], fun(Config, Alice) ->
-        Huge = crypto:strong_rand_bytes(70000),
+        Huge = crypto:strong_rand_bytes(2000),
         escalus:send(Alice, stanza_room_vcard_set(?config(room, Config), room_vcard(Huge))),
-        escalus:assert(is_error, [<<"cancel">>, <<"not-acceptable">>], escalus:wait_for_stanza(Alice))
+        escalus:assert(is_error, [<<"modify">>, <<"not-acceptable">>], escalus:wait_for_stanza(Alice))
     end).
 
 room_vcard(Photo) ->
@@ -4089,7 +4096,7 @@ disco_info_locked_room(Config) ->
                      Alice, stanza_to_room(escalus_stanza:iq_get(?NS_DISCO_INFO,[]), RoomName)),
 
         %% THEN receives MUC features
-        Namespaces = [?NS_MUC, ?NS_MUC_STABLE_ID | moderation_namespaces()] ++
+        Namespaces = [?NS_MUC, ?NS_MUC_STABLE_ID, <<"vcard-temp">> | moderation_namespaces()] ++
                      [<<"muc_public">>, <<"muc_temporary">>,
                       <<"muc_open">>, <<"muc_semianonymous">>, <<"muc_moderated">>,
                       <<"muc_unsecured">>],
