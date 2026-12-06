@@ -1155,19 +1155,32 @@ test_just_tls_client(P, T) ->
     test_just_tls_common(P, T),
     test_just_tls_client_sni(P, T),
     M = tls_ca_raw(),
+    ?err(T(M#{<<"client_renegotiation">> => false})), % server-only
     ?err(T(M#{<<"partial_chain">> => true})), % server-only
     ?err(T(M#{<<"dhfile">> => <<"priv/dh.pem">>})). % server-only
 
 test_just_tls_server(P, T) ->
     test_just_tls_common(P, T),
     M = tls_ca_raw(),
-    ?cfg(P ++ [partial_chain], false, T(M)),
-    ?cfg(P ++ [partial_chain], true, T(M#{<<"partial_chain">> => true})),
-    ?cfg(P ++ [partial_chain], false, T(M#{<<"partial_chain">> => false})),
-    ?err(T(M#{<<"partial_chain">> => <<"true">>})),
-    ?err(T(M#{<<"partial_chain">> => 1})),
-    ?cfg(P ++ [dhfile], "priv/dh.pem", T(M#{<<"dhfile">> => <<"priv/dh.pem">>})),
-    ?err(T(M#{<<"dhfile">> => <<"no_such_file.pem">>})).
+    ?cfg(P ++ [client_renegotiation], false, T(M#{~"client_renegotiation" => false})),
+    ?cfg(P ++ [partial_chain], true, T(M#{~"partial_chain" => true})),
+    ?cfg(P ++ [dhfile], "priv/dh.pem", T(M#{~"dhfile" => ~"priv/dh.pem"})),
+    ?err(T(M#{~"client_renegotiation" => ~"false"})),
+    ?err(T(M#{~"partial_chain" => ~"true"})),
+    ?err(T(M#{~"dhfile" => ~"no_such_file.pem"})),
+    test_just_tls_server_option_compatibility(P, T, M).
+
+test_just_tls_server_option_compatibility(P, T, M) ->
+    ?cfg(P ++ [client_renegotiation], true,
+         T(M#{~"versions" => [~"tlsv1.2", ~"tlsv1.3"], ~"client_renegotiation" => true})),
+    ?cfg(P ++ [dhfile], "priv/dh.pem",
+         T(M#{~"versions" => [~"tlsv1.2", ~"tlsv1.3"], ~"dhfile" => ~"priv/dh.pem"})),
+    ?cfg(P ++ [partial_chain], false,
+         T(M#{~"versions" => [~"tlsv1.3"], ~"partial_chain" => false})),
+    ?err([#{reason := tlsv1_3_incompatible_options, options := [client_renegotiation]}],
+         T(M#{~"versions" => [~"tlsv1.3"], ~"client_renegotiation" => true})),
+    ?err([#{reason := tlsv1_3_incompatible_options, options := [dhfile]}],
+         T(M#{~"versions" => [~"tlsv1.3"], ~"dhfile" => ~"priv/dh.pem"})).
 
 test_just_tls_xmpp(P, T) ->
     test_just_tls_server(P, T),
@@ -2468,6 +2481,10 @@ mod_muc_light_config_schema(_Config) ->
           T([Field#{<<"float_value">> => 0.5}])),
     ?cfgh(P, [{<<"my_field">>, true, my_field, boolean}],
           T([Field#{<<"boolean_value">> => true}])),
+    ?cfgh(P, [{<<"my_field">>, <<"private">>, my_field,
+               {enum, [<<"private">>, <<"public">>]}}],
+          T([Field#{<<"enum_value">> => <<"private">>,
+                    <<"enum_values">> => [<<"private">>, <<"public">>]}])),
     ?cfgh(P, [{<<"my_field">>, 0, your_field, integer}],
           T([Field#{<<"integer_value">> => 0,
                     <<"internal_key">> => <<"your_field">>}])),
@@ -2486,6 +2503,11 @@ mod_muc_light_config_schema(_Config) ->
     ?errh(T([Field#{<<"integer_value">> => 1.5}])),
     ?errh(T([Field#{<<"float_value">> => 1}])),
     ?errh(T([Field#{<<"boolean_value">> => <<"yes">>}])),
+    ?errh(T([Field#{<<"enum_value">> => <<"private">>}])),
+    ?errh(T([Field#{<<"enum_value">> => <<"private">>, <<"enum_values">> => [<<"public">>]}])),
+    ?errh([#{reason := invalid_reserved_field_type}],
+          T([#{<<"field">> => <<"roomname">>, <<"enum_value">> => <<"private">>,
+               <<"enum_values">> => [<<"private">>]}])),
     ?errh(T([Field#{<<"integer_value">> => 0,
                     <<"string_value">> => <<"My Room">>}])),
     ?errh(T([Field#{<<"integer_value">> => 0,

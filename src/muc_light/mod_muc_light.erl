@@ -30,6 +30,7 @@
 %% For Administration API
 -export([try_to_create_room/3,
          change_room_config/5,
+         change_room_affiliations/3,
          delete_room/1]).
 
 %% gen_mod callbacks
@@ -157,6 +158,37 @@ change_room_config(UserJid, RoomID, MUCLightDomain, ConfigReq, Acc1) ->
             E
     end.
 
+%% Changes affiliations of users who are already in the room
+-spec change_room_affiliations(RoomJID :: jid:jid(), AffUsersChanges :: aff_users(),
+                               Acc :: mongoose_acc:t()) ->
+    {ok, AffUsersChanged :: aff_users()}
+    | {error, not_exists | item_not_found | {bad_request, binary()}}.
+change_room_affiliations(RoomJID, AffUsersChanges, Acc) ->
+    RoomUS = jid:to_lus(RoomJID),
+    HostType = mod_muc_light_utils:acc_to_host_type(Acc),
+    Version = mongoose_bin:gen_from_timestamp(),
+    Check = fun(_RoomUS, OldAffUsers, _NewAffUsers) -> check_occupants(AffUsersChanges, OldAffUsers) end,
+    case mod_muc_light_db_backend:modify_aff_users(HostType, RoomUS, AffUsersChanges, Check, Version) of
+        {ok, OldAffUsers, NewAffUsers, AffUsersChanged, PrevVersion} ->
+            mod_muc_light_room:maybe_forget(Acc, RoomUS, NewAffUsers, Version),
+            Affiliations = #affiliations{id = mongoose_bin:gen_from_timestamp(),
+                                         prev_version = PrevVersion,
+                                         version = Version,
+                                         aff_users = AffUsersChanged},
+            mod_muc_light_codec:bcast_aff_change(Affiliations, OldAffUsers, NewAffUsers,
+                                                 jid:to_bare(RoomJID), make_handler_fun(Acc), Acc),
+            {ok, AffUsersChanged};
+        {error, _} = Error ->
+            Error
+    end.
+
+-spec check_occupants(aff_users(), aff_users()) -> ok | {error, item_not_found}.
+check_occupants(AffUsersChanges, OldAffUsers) ->
+    case lists:all(fun({UserUS, _}) -> lists:keymember(UserUS, 1, OldAffUsers) end, AffUsersChanges) of
+        true -> ok;
+        false -> {error, item_not_found}
+    end.
+
 -spec delete_room(RoomUS :: jid:simple_bare_jid()) -> ok | {error, not_exists}.
 delete_room({_, RoomS} = RoomUS) ->
     HostType = mod_muc_light_utils:muc_host_to_host_type(RoomS),
@@ -244,6 +276,9 @@ config_schema_spec() ->
                  <<"integer_value">> => #option{type = integer},
                  <<"float_value">> => #option{type = float},
                  <<"boolean_value">> => #option{type = boolean},
+                 <<"enum_value">> => #option{type = binary},
+                 <<"enum_values">> => #list{items = #option{type = binary},
+                                            validate = non_empty},
                  <<"internal_key">> => #option{type = atom,
                                                validate = non_empty}
                 },
@@ -260,8 +295,8 @@ process_config_schema_item(#{field := FieldName} = FieldSpec) ->
     FieldTypes = schema_field_types(),
     case [K || K <- maps:keys(FieldTypes), maps:is_key(K, FieldSpec)] of
         [Key] ->
-            FieldType = maps:get(Key, FieldTypes),
             Value = maps:get(Key, FieldSpec),
+            FieldType = schema_field_type(maps:get(Key, FieldTypes), Value, FieldSpec),
             validate_reserved_field(InternalKey, FieldType),
             {FieldName, Value, InternalKey, FieldType};
         _ ->
@@ -269,7 +304,18 @@ process_config_schema_item(#{field := FieldName} = FieldSpec) ->
     end.
 
 schema_field_types() ->
-    #{string_value => binary, integer_value => integer, float_value => float, boolean_value => boolean}.
+    #{string_value => binary, integer_value => integer, float_value => float,
+      boolean_value => boolean, enum_value => enum}.
+
+schema_field_type(enum, Value, #{enum_values := Values} = FieldSpec) ->
+    case lists:member(Value, Values) of
+        true -> {enum, Values};
+        false -> error(#{what => invalid_schema_field_specification, field_spec => FieldSpec})
+    end;
+schema_field_type(enum, _Value, FieldSpec) ->
+    error(#{what => invalid_schema_field_specification, field_spec => FieldSpec});
+schema_field_type(FieldType, _Value, _FieldSpec) ->
+    FieldType.
 
 validate_reserved_field(Field, Type) ->
     case maps:get(Field, reserved_fields(), Type) of

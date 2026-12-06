@@ -102,7 +102,6 @@
                            default_config/1,
                            default_schema/0,
                            eq_bjid/2,
-                           pos_int/1,
                            cache_name/0
                           ]).
 -import(config_parser_helper, [mod_config/2]).
@@ -839,9 +838,15 @@ set_partial_config(Config) ->
 
 set_config_with_custom_schema(Config) ->
     escalus:story(Config, [{alice, 1}, {bob, 1}, {kate, 1}], fun(Alice, Bob, Kate) ->
-            ConfigChange = [{<<"background">>, <<"builtin:unicorns">>},
+            ConfigChange = [{<<"encryption">>, <<"omemo">>},
                             {<<"music">>, <<"builtin:rainbow">>}],
-            change_room_config(Alice, [Alice, Bob, Kate], ConfigChange)
+            change_room_config(Alice, [Alice, Bob, Kate], ConfigChange),
+
+            InvalidChange = [{<<"encryption">>, <<"mls">>}],
+            escalus:send(Alice, stanza_config_set(?ROOM, InvalidChange)),
+            escalus:assert(is_error, [<<"modify">>, <<"bad-request">>],
+                           escalus:wait_for_stanza(Alice)),
+            verify_no_stanzas([Alice, Bob, Kate])
         end).
 
 deny_config_change_that_conflicts_with_schema(Config) ->
@@ -1296,8 +1301,9 @@ assert_cache_miss_event(TS, Count, Jid) ->
     assert_cache_event(TS, Count, Jid, misses).
 
 assert_cache_event(TS, Count, BinJid, CacheResult) ->
+    % A cache lookup can take less than a microsecond
     F = fun(#{jid := Jid, CacheResult := 1, latency := T}) ->
-            eq_bjid(Jid, BinJid) andalso pos_int(T)
+            eq_bjid(Jid, BinJid) andalso is_integer(T) andalso T >= 0
         end,
     instrument_helper:assert(
         user_cache_lookup,
@@ -1310,5 +1316,5 @@ assert_cache_event(TS, Count, BinJid, CacheResult) ->
 -spec custom_schema() -> [muc_light_helper:schema_item()].
 custom_schema() ->
     % This list needs to be sorted
-    [{<<"background">>, <<"builtin:hell">>, background, binary},
-     {<<"music">>, <<"builtin:screams">>, music, binary}].
+    [{~"encryption", ~"none", encryption, {enum, [~"none", ~"omemo"]}},
+     {~"music", ~"builtin:screams", music, binary}].
