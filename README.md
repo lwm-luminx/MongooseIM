@@ -1,3 +1,17 @@
+# MongooseIM, AudienceKit fork
+
+This is [Love Wins Media](https://lwm-luminx.github.io/)'s fork of [esl/MongooseIM](https://github.com/esl/MongooseIM), the XMPP server behind [AudienceKit](https://audiencekit.com/open-source/)'s chat. The `audiencekit` branch is MongooseIM 6.11 plus these additions, each with its own tests:
+
+* **MUC moderation:** XEP-0421 occupant identifiers, XEP-0425 moderated message retraction, XEP-0317 hats (and scoped hats, written up as a ProtoXEP), XEP-0410 self-ping answered in the room.
+* **Archive (MAM):** the current XEP-0424 message retraction, XEP-0444 reactions archived, per-room message retention, deleting a removed user's room messages, and an admin API to delete messages older than a date.
+* **Safety:** XEP-0377 spam and abuse reports forwarded to moderators, and an admin API for users' XEP-0191 blocking lists.
+* **Rooms and push:** XEP-0486 room avatars, XEP-0492 chat notification settings honoured in push rules.
+* **Auth and GraphQL:** several JWT keys with claim checks, and GraphQL message subscriptions that choose the session resource.
+
+The fork stays under MongooseIM's license, GPL-2.0 with the OpenSSL exception (see [COPYING](COPYING)). Issues about these additions are welcome here; anything else belongs upstream.
+
+---
+
 # MongooseIM platform
 
 [![GitHub release](https://img.shields.io/github/release/esl/MongooseIM.svg)](https://github.com/esl/MongooseIM/releases)
