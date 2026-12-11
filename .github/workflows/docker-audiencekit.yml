@@ -1,8 +1,10 @@
 name: Docker image (audiencekit-build)
 
-# Builds the fork's combined branch into an image on GitHub Container Registry:
+# Builds the fork's combined branch into a multi-arch image (linux/amd64 + linux/arm64) on GitHub Container Registry:
 #   ghcr.io/lwm-luminx/mongooseim:audiencekit-build   (latest build of the branch)
 #   ghcr.io/lwm-luminx/mongooseim:sha-<commit>         (each build)
+# Each architecture builds natively on its own GitHub runner (no QEMU) and pushes by digest; the merge job then
+# publishes one manifest list under both tags. Cloudflare Containers and Fly pull amd64; Apple Silicon Macs get arm64.
 on:
   push:
     branches: [ audiencekit-build ]
@@ -13,9 +15,22 @@ permissions:
   contents: read
   packages: write
 
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/mongooseim
+
 jobs:
   image:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+            arch: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -30,18 +45,69 @@ jobs:
       - id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
-          images: ghcr.io/${{ github.repository_owner }}/mongooseim
-          tags: |
-            type=ref,event=branch
-            type=sha,format=long
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+          images: ${{ env.IMAGE }}
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: docker/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: VCS_REF=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.arch }},mode=max
+      - name: Save the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digest-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=sha,format=long
+      - name: Publish the multi-arch tags
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          args=()
+          while IFS= read -r tag; do [ -n "$tag" ] && args+=(-t "$tag"); done <<< "$TAGS"
+          digests=()
+          for d in *; do digests+=("$IMAGE@sha256:$d"); done
+          docker buildx imagetools create "${args[@]}" "${digests[@]}"
+      - name: Check both architectures are there
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          tag="$(head -n1 <<< "$TAGS")"
+          docker buildx imagetools inspect "$tag"
+          for arch in amd64 arm64; do
+            docker buildx imagetools inspect --raw "$tag" | grep -q "\"architecture\": *\"$arch\"" || { echo "missing $arch"; exit 1; }
+          done
